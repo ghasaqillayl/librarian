@@ -14,6 +14,7 @@ use crate::trie::Trie;
 pub struct Book {
     pub id: i32,
     pub isbn: String,
+    pub author: String,
     pub title: String,
 }
 
@@ -39,11 +40,12 @@ impl Catalog {
     }
 
     /// Add a book to all four structures and return its id.
-    pub fn add_book(&mut self, isbn: &str, title: &str) -> i32 {
+    pub fn add_book(&mut self, isbn: &str, title: &str, author: &str) -> i32 {
         let id = self.books.len() as i32;
         self.books.push(Book {
             id,
             isbn: isbn.to_string(),
+            author: author.to_string(),
             title: title.to_string(),
         });
         self.by_isbn.insert(isbn, id);
@@ -97,8 +99,8 @@ mod tests {
     #[test]
     fn catalogue_wires_all_four_structures() {
         let mut c = Catalog::new(10);
-        let a = c.add_book("9780000000001", "Dune");
-        let b = c.add_book("9780000000002", "Dune Messiah");
+        let a = c.add_book("9780000000001", "Dune", "Frank Herbert");
+        let b = c.add_book("9780000000002", "Dune Messiah", "Frank Herbert");
         assert_eq!(c.find_by_isbn("9780000000001").unwrap().title, "Dune");
         assert_eq!(c.find_by_title("Dune").unwrap().id, a);
         assert_eq!(c.autocomplete("dune", 10), vec!["Dune", "Dune Messiah"]);

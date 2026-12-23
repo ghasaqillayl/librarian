@@ -25,13 +25,13 @@ pub fn open() -> Result<Connection> {
 pub fn load(conn: &Connection, capacity: usize) -> Result<Catalog> {
     let mut catalog = Catalog::new(capacity);
 
-    let mut books = conn.prepare("SELECT isbn, title FROM books ORDER BY id")?;
+    let mut books = conn.prepare("SELECT isbn, title, author FROM books ORDER BY id")?;
     let rows = books.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
     })?;
     for row in rows {
-        let (isbn, title) = row?;
-        catalog.add_book(&isbn, &title);
+        let (isbn, title, author) = row?;
+        catalog.add_book(&isbn, &title, &author);
     }
     drop(books);
 
@@ -45,10 +45,10 @@ pub fn load(conn: &Connection, capacity: usize) -> Result<Catalog> {
     Ok(catalog)
 }
 
-pub fn save_book(conn: &Connection, id: i32, isbn: &str, title: &str) -> Result<()> {
+pub fn save_book(conn: &Connection, id: i32, isbn: &str, title: &str, author: &str) -> Result<()> {
     conn.execute(
-        "INSERT INTO books (id, isbn, title) VALUES (?1, ?2, ?3)",
-        params![id, isbn, title],
+        "INSERT INTO books (id, isbn, title, author) VALUES (?1, ?2, ?3, ?4)",
+        params![id, isbn, title, author],
     )?;
     Ok(())
 }
@@ -70,10 +70,10 @@ pub fn counts(conn: &Connection) -> Result<(i64, i64)> {
 
 /// Direct reads for the `tables` command — these work before any algorithm is
 /// implemented, which makes it easy to verify the persistence half on its own.
-pub fn list_books(conn: &Connection) -> Result<Vec<(i32, String, String)>> {
-    let mut stmt = conn.prepare("SELECT id, isbn, title FROM books ORDER BY id")?;
+pub fn list_books(conn: &Connection) -> Result<Vec<(i32, String, String, String)>> {
+    let mut stmt = conn.prepare("SELECT id, isbn, title, author FROM books ORDER BY id")?;
     let rows = stmt.query_map([], |row| {
-        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
     })?;
     rows.collect()
 }
@@ -98,8 +98,8 @@ mod tests {
     #[test]
     fn schema_and_writes_round_trip() {
         let conn = memory_db();
-        save_book(&conn, 0, "9780000000001", "Dune").unwrap();
-        save_book(&conn, 1, "9780000000002", "Dune Messiah").unwrap();
+        save_book(&conn, 0, "9780000000001", "Dune", "Frank Herbert").unwrap();
+        save_book(&conn, 1, "9780000000002", "Dune Messiah", "Frank Herbert").unwrap();
         assert_eq!(counts(&conn).unwrap(), (2, 0));
 
         save_checkout(&conn, 1, 0).unwrap(); // normalised to (0, 1)
@@ -112,7 +112,7 @@ mod tests {
     #[test]
     fn duplicate_isbn_is_rejected() {
         let conn = memory_db();
-        save_book(&conn, 0, "same", "A").unwrap();
-        assert!(save_book(&conn, 1, "same", "B").is_err());
+        save_book(&conn, 0, "same", "A", "Author A").unwrap();
+        assert!(save_book(&conn, 1, "same", "B", "Author B").is_err());
     }
 }

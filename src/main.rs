@@ -36,9 +36,9 @@ fn main() {
 
             match command {
                 "add" => {
-                    if !need(&args, 3, "add <isbn> <title>") { return; }
-                    let id = catalog.add_book(&args[1], &args[2]);
-                    saved(db::save_book(&conn, id, &args[1], &args[2]));
+                    if !need(&args, 4, "add <isbn> <title> <author>") { return; }
+                    let id = catalog.add_book(&args[1], &args[2], &args[3]);
+                    saved(db::save_book(&conn, id, &args[1], &args[2], &args[3]));
                     println!("added book {id}: {} ({})", args[2], args[1]);
                 }
                 "get" => {
@@ -138,8 +138,8 @@ fn print_tables(conn: &Connection) {
         }
     };
     println!("{}: {books} books, {edges} co-borrow edges", db::DB_FILE);
-    for (id, isbn, title) in db::list_books(conn).unwrap_or_default() {
-        println!("  {id:4}  {isbn}  {title}");
+    for (id, isbn, title, author) in db::list_books(conn).unwrap_or_default() {
+        println!("  {id:4}  {isbn}  {title}  {author}");
     }
     for (a, b) in db::list_checkouts(conn).unwrap_or_default() {
         println!("  edge {a} <-> {b}");

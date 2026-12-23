@@ -17,3 +17,10 @@ pub mod db;
 pub mod graph;
 pub mod hash_index;
 pub mod trie;
+
+pub fn normalise(s: &str) -> String {
+    s.chars()
+            .filter(|c| c.is_ascii_alphabetic())
+            .flat_map(|c| c.to_lowercase())
+            .collect()
+}
