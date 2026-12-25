@@ -7,7 +7,8 @@
 CREATE TABLE IF NOT EXISTS books (
     id    INTEGER PRIMARY KEY,
     isbn  TEXT NOT NULL UNIQUE,
-    title TEXT NOT NULL
+    title TEXT NOT NULL,
+    author TEXT NOT NULL
 );
 
 -- Undirected edge, normalised so a < b. The CHECK plus the primary key make

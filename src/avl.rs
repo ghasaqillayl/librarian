@@ -11,6 +11,8 @@
 //! - `range`: O(log n + k), k = results returned
 //! - `in_order`: O(n)
 
+use std::cmp::{Ordering};
+
 /// A node in the AVL tree.
 struct Node {
     key: String,
@@ -45,8 +47,7 @@ impl AvlTree {
         self.len == 0
     }
 
-    /// Height of the whole tree, or 0 when empty. (Wiring is done; `height_of`
-    /// is yours to implement.)
+    /// Height of the whole tree, or 0 when empty
     pub fn height(&self) -> i32 {
         Self::height_of(self.root.as_deref())
     }
@@ -58,7 +59,27 @@ impl AvlTree {
 
     /// Exact lookup by title.
     pub fn get(&self, key: &str) -> Option<i32> {
-        todo!("AvlTree::get — iterative descent comparing key to node.key; follow left/right and return the value on equality");
+        let mut node = &self.root;
+        loop {
+            match node {
+                Some(n) => {},
+                None => {
+                    return None
+                }
+            }
+            let n = node.as_ref().unwrap();
+            match key.cmp(n.key.as_str()) {
+                Ordering::Equal => {
+                    return Some(n.value)
+                },
+                Ordering::Greater => {
+                    node = &n.right;
+                }
+                Ordering::Less => {
+                    node = &n.left;
+                }
+            }
+        }
     }
 
     /// Remove a key. Returns its old value.
@@ -68,40 +89,130 @@ impl AvlTree {
 
     /// All keys in `[lo, hi]`, in ascending order, with their values.
     pub fn range(&self, lo: &str, hi: &str) -> Vec<(String, i32)> {
-        todo!("AvlTree::range — prune branches that cannot contain the range; collect in-order pairs whose key is >= lo and <= hi; early-exit once key > hi");
+        let mut res = Vec::new();
+        let mut stack: Vec<&Node> = Vec::new();
+        let mut cur = self.root.as_deref();
+
+        loop {
+            while let Some(n) = cur {
+                if lo <= n.key.as_str() {
+                    cur = n.left.as_deref();
+                    stack.push(n);
+                }
+                else {
+                    cur = n.right.as_deref();
+                }
+            }
+            if stack.is_empty() {break;}
+            let n = stack.pop().unwrap();
+            if hi >= n.key.as_str() {
+                res.push((n.key.clone(), n.value));
+                cur = n.right.as_deref();
+            }
+            else {
+                break;
+            }
+        }
+        return res
     }
 
     /// Every pair in ascending key order. (Useful for verifying the BST invariant.)
     pub fn in_order(&self) -> Vec<(String, i32)> {
-        todo!("AvlTree::in_order — left, self, right; return cloned keys and values");
+        let mut res = Vec::new();
+        let mut stack: Vec<&Node> = Vec::new();
+        let mut cur = self.root.as_deref();
+
+        loop {
+            while let Some(n) = cur {
+                stack.push(n);
+                cur = n.left.as_deref();
+            }
+            if stack.is_empty() {
+                break;
+            }
+            let n = stack.pop().unwrap();
+            res.push((n.key.clone(), n.value));
+            cur = n.right.as_deref();
+        }
+        return res
     }
 
     // ---- helpers -----------------------------------------------------------
 
     fn height_of(node: Option<&Node>) -> i32 {
-        todo!("AvlTree::height_of — map_or(0, |n| n.height)");
+        node.map_or(0, |n| n.height)
     }
 
     fn update_height(node: &mut Node) {
-        todo!("AvlTree::update_height — 1 + max(height_of(left), height_of(right))");
+        let l = Self::height_of(node.left.as_deref());
+        let r = Self::height_of(node.right.as_deref());
+
+        node.height = 1 + std::cmp::max(l, r);
     }
 
     /// `height(left) - height(right)`. Positive means left-heavy.
     fn balance(node: &Node) -> i32 {
-        todo!("AvlTree::balance — height_of(left) - height_of(right)");
+        return Self::height_of(node.left.as_deref()) - Self::height_of(node.right.as_deref())
     }
 
-    fn rotate_left(node: Box<Node>) -> Box<Node> {
-        todo!("AvlTree::rotate_left — take node.right as the pivot, move pivot.left to node.right, put node at pivot.left, update both heights, return pivot");
+    fn rotate_left(mut node: Box<Node>) -> Box<Node> {
+        // make the right child new parent
+        let mut pivot = node.right.take().unwrap();
+
+        // inherit old left child to old parent
+        node.right = pivot.left.take();
+        Self::update_height(&mut node);
+
+        // the new left child is the old parent
+        pivot.left = Some(node);
+        Self::update_height(&mut pivot);
+
+        pivot
     }
 
-    fn rotate_right(node: Box<Node>) -> Box<Node> {
-        todo!("AvlTree::rotate_right — mirror of rotate_left: take node.left as pivot, move pivot.right to node.left, put node at pivot.right, update heights, return pivot");
+    fn rotate_right(mut node: Box<Node>) -> Box<Node> {
+        let mut pivot = node.left.take().unwrap();
+
+        node.left = pivot.right.take();
+        Self::update_height(&mut node);
+
+        pivot.right = Some(node);
+        Self::update_height(&mut pivot);
+
+        pivot
     }
 
     /// Restore the AVL invariant for a node whose children are already balanced.
-    fn rebalance(node: Box<Node>) -> Box<Node> {
-        todo!("AvlTree::rebalance — compute balance; if > 1 rotate right (left-right case needs rotate_left on the child first); if < -1 rotate left (right-left case needs rotate_right on the child first); otherwise return node unchanged");
+    fn rebalance(mut node: Box<Node>) -> Box<Node> {
+        Self::update_height(&mut node);
+        let bf = Self::balance(&node);
+        if bf >= -1 && bf <= 1 {
+            return node
+        }
+        // R
+        else if bf < -1 {
+            if Self::balance(node.right.as_deref().unwrap()) <= 0 {
+                // RR
+                Self::rotate_left(node)
+            }
+            else {
+                // RL
+                node.right = Some(Self::rotate_right(node.right.take().unwrap()));
+                Self::rotate_left(node)
+            }
+        }
+        // L
+        else {
+            if Self::balance(node.left.as_deref().unwrap()) < 0 {
+                // LR
+                node.left = Some(Self::rotate_left(node.left.take().unwrap()));
+                Self::rotate_right(node)
+            }
+            else {
+                // LL
+                Self::rotate_right(node)
+            }
+        }
     }
 }
 
