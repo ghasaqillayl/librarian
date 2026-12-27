@@ -119,66 +119,140 @@ fn csv(rows: &[Row]) -> String {
 }
 
 fn svg(rows: &[Row]) -> String {
-    let (w, h, pad) = (720.0, 360.0, 56.0);
-    let max_v = rows
+    let (w, h) = (760.0, 400.0);
+    let (left, right, top, bottom) = (104.0, 36.0, 64.0, 96.0);
+    let plot_w = w - left - right;
+    let plot_h = h - top - bottom;
+
+    // Microseconds read better than 0.000xxx ms. Add headroom so the highest
+    // point does not touch the top grid line.
+    let peak_us = rows
         .iter()
         .map(|r| r.trie_prefix.max(r.hash_get).max(r.avl_get))
-        .fold(0.000001_f64, f64::max);
-    let x = |i: usize| pad + i as f64 * (w - 2.0 * pad) / rows.len().saturating_sub(1).max(1) as f64;
-    let y = |v: f64| h - pad - (v / max_v) * (h - 2.0 * pad);
+        .fold(0.000001_f64, f64::max)
+        * 1000.0;
+    let max_us = peak_us * 1.15;
 
-    let line = |pick: fn(&Row) -> f64, color: &str| {
+    let x = |i: usize| {
+        left + if rows.len() > 1 {
+            i as f64 * plot_w / (rows.len() - 1) as f64
+        } else {
+            plot_w / 2.0
+        }
+    };
+    let y = |us: f64| top + plot_h - (us / max_us) * plot_h;
+
+    let series = |pick: fn(&Row) -> f64, color: &str| {
         let points: Vec<String> = rows
             .iter()
             .enumerate()
-            .map(|(i, r)| format!("{:.1},{:.1}", x(i), y(pick(r))))
+            .map(|(i, r)| format!("{:.1},{:.1}", x(i), y(pick(r) * 1000.0)))
+            .collect();
+        let dots: String = rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                format!(
+                    "<circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"3.5\" fill=\"{}\"/>",
+                    x(i),
+                    y(pick(r) * 1000.0),
+                    color
+                )
+            })
             .collect();
         format!(
-            "<polyline points=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"2.5\"/>",
+            "<polyline points=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"2.5\" \
+             stroke-linejoin=\"round\"/>\n{}",
             points.join(" "),
-            color
+            color,
+            dots
         )
     };
 
-    let grid = [0.0, 0.25, 0.5, 0.75, 1.0]
-        .iter()
-        .map(|f| {
-            let gy = h - pad - f * (h - 2.0 * pad);
+    let vgrid = (0..rows.len())
+        .map(|i| {
+            let gx = x(i);
             format!(
-                "<line x1=\"{pad}\" y1=\"{gy:.1}\" x2=\"{}\" y2=\"{gy:.1}\" stroke=\"#e5e7eb\"/>\
-                 <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"11\" fill=\"#6b7280\">{} ms</text>",
-                w - pad, pad - 8.0, gy + 4.0, f * max_v
+                "<line x1=\"{gx:.1}\" y1=\"{top}\" x2=\"{gx:.1}\" y2=\"{}\" stroke=\"#f3f4f6\"/>",
+                top + plot_h
             )
         })
         .collect::<Vec<_>>()
         .join("\n");
+
+    let grid = [0.0, 0.25, 0.5, 0.75, 1.0]
+        .iter()
+        .map(|f| {
+            let gy = y(f * max_us);
+            format!(
+                "<line x1=\"{left}\" y1=\"{gy:.1}\" x2=\"{}\" y2=\"{gy:.1}\" stroke=\"#e5e7eb\"/>\n\
+                 <text x=\"{}\" y=\"{gy:.1}\" dy=\"0.35em\" text-anchor=\"end\" font-size=\"11\" \
+                 fill=\"#6b7280\">{:.2}</text>",
+                w - right,
+                left - 12.0,
+                f * max_us
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let axes = format!(
+        "<line x1=\"{left}\" y1=\"{top}\" x2=\"{left}\" y2=\"{}\" stroke=\"#9ca3af\"/>\n\
+         <line x1=\"{left}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"#9ca3af\"/>",
+        top + plot_h,
+        top + plot_h,
+        w - right,
+        top + plot_h
+    );
 
     let labels = rows
         .iter()
         .enumerate()
         .map(|(i, r)| {
             format!(
-                "<text x=\"{:.1}\" y=\"{}\" font-size=\"12\" text-anchor=\"middle\" fill=\"#374151\">n={}</text>",
-                x(i), h - pad + 20.0, r.n
+                "<text x=\"{:.1}\" y=\"{}\" text-anchor=\"middle\" font-size=\"12\" \
+                 fill=\"#374151\">n={}</text>",
+                x(i),
+                top + plot_h + 24.0,
+                r.n
             )
         })
         .collect::<Vec<_>>()
         .join("\n");
 
+    let legend_y = h - 24.0;
+    let swatch = |sx: f64, color: &str, name: &str| {
+        format!(
+            "<rect x=\"{sx}\" y=\"{}\" width=\"12\" height=\"12\" rx=\"2\" fill=\"{color}\"/>\
+             <text x=\"{}\" y=\"{legend_y}\" font-size=\"12\" fill=\"#374151\">{name}</text>",
+            legend_y - 10.0,
+            sx + 18.0
+        )
+    };
+    let legend = [
+        swatch(left, "#2563eb", "trie prefix"),
+        swatch(left + 190.0, "#dc2626", "hash get"),
+        swatch(left + 360.0, "#059669", "avl get"),
+    ]
+    .join("\n");
+
     format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w:.0}\" height=\"{h:.0}\">\n\
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w:.0}\" height=\"{h:.0}\" \
+         viewBox=\"0 0 {w:.0} {h:.0}\" font-family=\"system-ui, -apple-system, sans-serif\">\n\
            <rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/>\n\
-           <text x=\"{pad}\" y=\"30\" font-size=\"16\" font-weight=\"bold\" fill=\"#111827\">Lookup time vs. input size</text>\n\
-           {grid}\n{labels}\n\
+           <text x=\"{left}\" y=\"32\" font-size=\"16\" font-weight=\"bold\" \
+           fill=\"#111827\">Lookup time (µs) vs. input size</text>\n\
+           {vgrid}\n{grid}\n{axes}\n{labels}\n\
+           <text x=\"{}\" y=\"{}\" text-anchor=\"middle\" font-size=\"11\" \
+           fill=\"#6b7280\">input size (n)</text>\n\
            {}\n{}\n{}\n\
-           <rect x=\"{pad}\" y=\"318\" width=\"12\" height=\"12\" fill=\"#2563eb\"/><text x=\"{}\" y=\"328\" font-size=\"12\">trie prefix</text>\n\
-           <rect x=\"260\" y=\"318\" width=\"12\" height=\"12\" fill=\"#dc2626\"/><text x=\"278\" y=\"328\" font-size=\"12\">hash get</text>\n\
-           <rect x=\"400\" y=\"318\" width=\"12\" height=\"12\" fill=\"#059669\"/><text x=\"418\" y=\"328\" font-size=\"12\">avl get</text>\n\
+           {legend}\n\
          </svg>\n",
-        line(|r| r.trie_prefix, "#2563eb"),
-        line(|r| r.hash_get, "#dc2626"),
-        line(|r| r.avl_get, "#059669"),
-        pad + 18.0,
+        left + plot_w / 2.0,
+        top + plot_h + 46.0,
+        series(|r| r.trie_prefix, "#2563eb"),
+        series(|r| r.hash_get, "#dc2626"),
+        series(|r| r.avl_get, "#059669"),
     )
 }
 
