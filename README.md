@@ -3,7 +3,7 @@
 A small Rust project that applies four hand-written data structures to one
 concrete problem: a library catalogue, persisted in a single SQLite file.
 
-One dependency (`rusqlite`, for storage only). No server, no ORM. The
+The storage layer uses `sqlx` with SQLite, and the CLI uses `clap`. The data
 structures, algorithms, tests and benchmark are all yours to explain line by
 line.
 
@@ -85,9 +85,9 @@ already. After implementing, use `add` / `checkout` to write data and `get` /
 | **AVL tree** | `insert` / `get` / `remove` | O(log n) | height is kept within ±1 balance at every node |
 | | `range` | O(log n + k) | prune branches outside `[lo, hi]`, then in-order walk |
 | | `in_order` | O(n) | left → self → right |
-| **Graph** | `add_edge` | O(1) amortised | adjacency list; skip duplicate edges |
+| **Graph** | `add_edge` | O(1) amortised | adjacency list; duplicate pairs increment the edge weight |
 | | `shortest_path` | O(V + E) | BFS is optimal on an unweighted graph |
-| | `recommend` | O(V + E + k log k) | BFS + sort by (distance, degree, id) |
+| | `recommend` | O((V + E) log V + k log k) | weighted Dijkstra (cost = 1 / weight), then sort by (distance, degree, id) |
 
 After the benchmark runs, `benchmark_results.csv` contains raw timings and
 `benchmark_plot.svg` plots lookup time against input size. Timings are measured
@@ -112,15 +112,16 @@ once and only visits the matching subtree.
 
 **Why write a hash table when `std::HashMap` exists?**
 Because the point is to show the mechanism: the hash function, collision
-resolution by separate chaining, and the load-factor trade-off. Be honest about
-the limitation: this table never resizes, so performance degrades as `n`
-approaches the bucket count. `std::HashMap` is what you would ship.
+resolution by separate chaining, and the load-factor trade-off. It doubles its
+bucket array and rehashes every entry whenever the load factor would exceed
+0.75, so chains stay short as `n` grows. `std::HashMap` is what you would ship.
 
-**Why an adjacency list, and why BFS for recommendations?**
+**Why an adjacency list, and why Dijkstra for recommendations?**
 Co-borrow graphs are sparse, so a V×V matrix wastes almost all its cells.
-With no edge weights, "most related" means "fewest hops", which is exactly what
-BFS computes. Degree is used only as a tie-break between books at the same
-distance.
+Each edge carries the number of times the pair was borrowed together. Dijkstra
+uses a cost of `1 / weight` per edge, so a strong co-borrow relationship counts
+as closer than a weak one. Degree is used only as a tie-break between books at
+the same weighted distance; `max_depth` still caps the number of hops.
 
 **Why an in-memory index over SQLite's own indexes?**
 SQLite gives durable storage and can index an ISBN column, but rebuilding a
@@ -129,7 +130,7 @@ lookups were `SELECT ... WHERE`, there would be no DSA to discuss. The split
 also makes a clean claim: SQLite owns durability, Rust owns algorithms.
 
 **Why zero dependencies for the structures, but one for SQLite?**
-So nothing in the algorithms can be attributed to a library. `rusqlite` is
+So nothing in the algorithms can be attributed to a library. `sqlx` is
 storage plumbing, not part of the showcase.
 
 ---
@@ -142,7 +143,7 @@ storage plumbing, not part of the showcase.
   tombstones; but pointer chasing and worse cache locality)*
 - What is the worst case for the hash index and how would you fix it? *(all keys
   collide → O(n); grow and rehash when load factor exceeds ~0.75)*
-- How would the recommender change with weighted edges? *(BFS → Dijkstra)*
+- Why does the recommender use Dijkstra rather than BFS? *(edges are weighted by co-borrow count; cost `1 / weight` turns stronger relationships into shorter paths, while BFS would ignore weights)*
 - What does the AVL height bound actually say? *(h ≤ 1.44·log₂(n+2) − 0.328)*
 - Why store titles verbatim in trie terminals? *(autocomplete must return the
   original spelling, not the normalised key)*

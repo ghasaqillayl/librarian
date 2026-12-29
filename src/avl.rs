@@ -1,28 +1,33 @@
-//! Self-balancing AVL tree keyed by title, storing a book id as the value.
+//! Self-balancing AVL tree keyed by case-insensitive title, storing book ids.
 //!
 //! Every node keeps an explicit `height`, and after each mutation the tree is
-//! rebalanced with single/double rotations. This is the structure that makes
-//! the "why not a plain BST?" interview question answerable: a plain BST
-//! degenerates to O(n) when titles arrive in sorted order; this one stays
-//! O(log n) because no node's balance factor ever leaves `[-1, 1]`.
+//! rebalanced with single/double rotations. Keys are folded to lowercase for
+//! comparison/ordering while the original title spelling is preserved for
+//! display. Multiple books with the same title share one node and keep all of
+//! their ids, so duplicate titles no longer overwrite each other.
 //!
 //! Complexity targets:
 //! - `insert` / `get` / `remove`: O(log n)
 //! - `range`: O(log n + k), k = results returned
 //! - `in_order`: O(n)
+//! - `in_order_page`: O(offset + limit + log n)
 
-use std::cmp::{Ordering};
+use std::cmp::Ordering;
 
 /// A node in the AVL tree.
 struct Node {
+    /// Lowercase comparison key.
     key: String,
-    value: i32,
+    /// Original title spelling for display.
+    title: String,
+    /// All book ids with this title, kept sorted ascending.
+    ids: Vec<i32>,
     height: i32,
     left: Option<Box<Node>>,
     right: Option<Box<Node>>,
 }
 
-/// A map from title to book id, kept height-balanced.
+/// A map from case-insensitive title to one or more book ids, height-balanced.
 pub struct AvlTree {
     root: Option<Box<Node>>,
     len: usize,
@@ -39,6 +44,7 @@ impl AvlTree {
         Self { root: None, len: 0 }
     }
 
+    /// Total number of `(title, id)` entries stored.
     pub fn len(&self) -> usize {
         self.len
     }
@@ -47,131 +53,193 @@ impl AvlTree {
         self.len == 0
     }
 
-    /// Height of the whole tree, or 0 when empty
+    /// Height of the whole tree, or 0 when empty.
     pub fn height(&self) -> i32 {
         Self::height_of(self.root.as_deref())
     }
 
-    /// Insert a key, replacing its value if present. Returns the old value.
-    pub fn insert(&mut self, key: String, value: i32) -> Option<i32> {
-        let (new_root, old) = Self::insert_node(self.root.take(), key, value);
+    /// Insert a book id under `title`. Returns `true` when a new id was added;
+    /// re-inserting the same id is a no-op. Titles with the same lowercase key
+    /// share a node instead of overwriting each other.
+    pub fn insert(&mut self, title: impl Into<String>, id: i32) -> bool {
+        let (new_root, inserted) = Self::insert_node(self.root.take(), title.into(), id);
         self.root = Some(new_root);
-        if old.is_none() {
+        if inserted {
             self.len += 1;
         }
-        old
+        inserted
     }
 
-    /// Insert into one subtree, returning its (possibly rebalanced) root and
-    /// the replaced value, if the key was already present.
-    fn insert_node(node: Option<Box<Node>>, key: String, value: i32) -> (Box<Node>, Option<i32>) {
+    fn insert_node(node: Option<Box<Node>>, title: String, id: i32) -> (Box<Node>, bool) {
+        let key = title.to_lowercase();
         let Some(mut node) = node else {
             return (
                 Box::new(Node {
                     key,
-                    value,
+                    title,
+                    ids: vec![id],
                     height: 1,
                     left: None,
                     right: None,
                 }),
-                None,
+                true,
             );
         };
 
-        match key.as_str().cmp(node.key.as_str()) {
+        match key.cmp(&node.key) {
             Ordering::Equal => {
-                let old = node.value;
-                node.value = value;
-                (node, Some(old))
+                if node.ids.contains(&id) {
+                    (node, false)
+                } else {
+                    node.ids.push(id);
+                    node.ids.sort_unstable();
+                    (node, true)
+                }
             }
             Ordering::Less => {
-                let (child, old) = Self::insert_node(node.left.take(), key, value);
+                let (child, inserted) = Self::insert_node(node.left.take(), title, id);
                 node.left = Some(child);
-                if old.is_some() {
-                    (node, old)
+                if inserted {
+                    (Self::rebalance(node), true)
                 } else {
-                    (Self::rebalance(node), None)
+                    (node, false)
                 }
             }
             Ordering::Greater => {
-                let (child, old) = Self::insert_node(node.right.take(), key, value);
+                let (child, inserted) = Self::insert_node(node.right.take(), title, id);
                 node.right = Some(child);
-                if old.is_some() {
-                    (node, old)
+                if inserted {
+                    (Self::rebalance(node), true)
                 } else {
-                    (Self::rebalance(node), None)
+                    (node, false)
                 }
             }
         }
     }
 
-    /// Exact lookup by title.
+    /// Exact case-insensitive lookup; returns the smallest id for that title.
     pub fn get(&self, key: &str) -> Option<i32> {
-        let mut node = &self.root;
-        loop {
-            match node {
-                Some(n) => {},
-                None => {
-                    return None
-                }
-            }
-            let n = node.as_ref().unwrap();
-            match key.cmp(n.key.as_str()) {
-                Ordering::Equal => {
-                    return Some(n.value)
-                },
-                Ordering::Greater => {
-                    node = &n.right;
-                }
-                Ordering::Less => {
-                    node = &n.left;
-                }
+        let folded = key.to_lowercase();
+        let mut node = self.root.as_deref();
+        while let Some(n) = node {
+            match folded.cmp(&n.key) {
+                Ordering::Equal => return n.ids.first().copied(),
+                Ordering::Greater => node = n.right.as_deref(),
+                Ordering::Less => node = n.left.as_deref(),
             }
         }
+        None
     }
 
-    /// Remove a key. Returns its old value.
-    pub fn remove(&mut self, key: &str) -> Option<i32> {
-        let (new_root, old) = Self::remove_node(self.root.take(), key);
+    /// All ids stored under a case-insensitive title (empty if absent).
+    pub fn get_all(&self, key: &str) -> Vec<i32> {
+        let folded = key.to_lowercase();
+        let mut node = self.root.as_deref();
+        while let Some(n) = node {
+            match folded.cmp(&n.key) {
+                Ordering::Equal => return n.ids.clone(),
+                Ordering::Greater => node = n.right.as_deref(),
+                Ordering::Less => node = n.left.as_deref(),
+            }
+        }
+        Vec::new()
+    }
+
+    /// Remove a title node. Returns every id that was stored under it.
+    pub fn remove(&mut self, key: &str) -> Vec<i32> {
+        let folded = key.to_lowercase();
+        let (new_root, removed) = Self::remove_node(self.root.take(), &folded);
         self.root = new_root;
-        if old.is_some() {
-            self.len -= 1;
-        }
-        old
+        self.len -= removed.len();
+        removed
     }
 
-    /// Remove `key` from one subtree, returning the (possibly rebalanced)
-    /// subtree root and the removed value, if the key was present.
-    fn remove_node(node: Option<Box<Node>>, key: &str) -> (Option<Box<Node>>, Option<i32>) {
+    fn remove_node(node: Option<Box<Node>>, key: &str) -> (Option<Box<Node>>, Vec<i32>) {
         let Some(mut node) = node else {
-            return (None, None);
+            return (None, Vec::new());
         };
 
-        match key.cmp(node.key.as_str()) {
+        match key.cmp(&node.key) {
             Ordering::Less => {
-                let (child, old) = Self::remove_node(node.left.take(), key);
+                let (child, removed) = Self::remove_node(node.left.take(), key);
                 node.left = child;
-                (Some(Self::rebalance(node)), old)
+                (Some(Self::rebalance(node)), removed)
             }
             Ordering::Greater => {
-                let (child, old) = Self::remove_node(node.right.take(), key);
+                let (child, removed) = Self::remove_node(node.right.take(), key);
                 node.right = child;
-                (Some(Self::rebalance(node)), old)
+                (Some(Self::rebalance(node)), removed)
             }
             Ordering::Equal => {
-                let old = node.value;
-                match (node.left.take(), node.right.take()) {
-                    (None, right) => (right, Some(old)),
-                    (left, None) => (left, Some(old)),
-                    (Some(left), Some(right)) => {
-                        let (successor, new_right) = Self::take_min(right);
-                        node.key = successor.key;
-                        node.value = successor.value;
-                        node.left = Some(left);
-                        node.right = new_right;
-                        (Some(Self::rebalance(node)), Some(old))
-                    }
+                let removed = std::mem::take(&mut node.ids);
+                (Self::remove_current_node(node), removed)
+            }
+        }
+    }
+
+    /// Remove one book id from a title node, pruning the node if it becomes
+    /// empty. Returns `true` if the id was present.
+    pub fn remove_id(&mut self, title: &str, id: i32) -> bool {
+        let folded = title.to_lowercase();
+        let (new_root, removed) = Self::remove_id_node(self.root.take(), &folded, id);
+        self.root = new_root;
+        if removed {
+            self.len -= 1;
+        }
+        removed
+    }
+
+    fn remove_id_node(node: Option<Box<Node>>, key: &str, id: i32) -> (Option<Box<Node>>, bool) {
+        let Some(mut node) = node else {
+            return (None, false);
+        };
+
+        match key.cmp(&node.key) {
+            Ordering::Less => {
+                let (child, removed) = Self::remove_id_node(node.left.take(), key, id);
+                node.left = child;
+                if removed {
+                    (Some(Self::rebalance(node)), true)
+                } else {
+                    (Some(node), false)
                 }
+            }
+            Ordering::Greater => {
+                let (child, removed) = Self::remove_id_node(node.right.take(), key, id);
+                node.right = child;
+                if removed {
+                    (Some(Self::rebalance(node)), true)
+                } else {
+                    (Some(node), false)
+                }
+            }
+            Ordering::Equal => {
+                let Some(pos) = node.ids.iter().position(|existing| *existing == id) else {
+                    return (Some(node), false);
+                };
+                if node.ids.len() == 1 {
+                    (Self::remove_current_node(node), true)
+                } else {
+                    node.ids.remove(pos);
+                    (Some(node), true)
+                }
+            }
+        }
+    }
+
+    fn remove_current_node(mut node: Box<Node>) -> Option<Box<Node>> {
+        match (node.left.take(), node.right.take()) {
+            (None, right) => right,
+            (left, None) => left,
+            (Some(left), Some(right)) => {
+                let (successor, new_right) = Self::take_min(right);
+                let successor = *successor;
+                node.key = successor.key;
+                node.title = successor.title;
+                node.ids = successor.ids;
+                node.left = Some(left);
+                node.right = new_right;
+                Some(Self::rebalance(node))
             }
         }
     }
@@ -188,38 +256,58 @@ impl AvlTree {
         (successor, Some(Self::rebalance(node)))
     }
 
-    /// All keys in `[lo, hi]`, in ascending order, with their values.
-    pub fn range(&self, lo: &str, hi: &str) -> Vec<(String, i32)> {
+    /// All `(original_title, id)` entries in `[lo, hi]`, in ascending
+    /// case-insensitive order. `limit` caps the number of entries returned.
+    pub fn range(&self, lo: &str, hi: &str, limit: Option<usize>) -> Vec<(String, i32)> {
+        let lo = lo.to_lowercase();
+        let hi = hi.to_lowercase();
+        let max = limit.unwrap_or(usize::MAX);
         let mut res = Vec::new();
+        if lo > hi || max == 0 {
+            return res;
+        }
+
         let mut stack: Vec<&Node> = Vec::new();
         let mut cur = self.root.as_deref();
 
         loop {
             while let Some(n) = cur {
-                if lo <= n.key.as_str() {
-                    cur = n.left.as_deref();
+                if n.key >= lo {
                     stack.push(n);
-                }
-                else {
+                    cur = n.left.as_deref();
+                } else {
                     cur = n.right.as_deref();
                 }
             }
-            if stack.is_empty() {break;}
-            let n = stack.pop().unwrap();
-            if hi >= n.key.as_str() {
-                res.push((n.key.clone(), n.value));
-                cur = n.right.as_deref();
-            }
-            else {
+            let Some(n) = stack.pop() else {
+                break;
+            };
+            if n.key > hi {
                 break;
             }
+            for &id in &n.ids {
+                res.push((n.title.clone(), id));
+                if res.len() >= max {
+                    return res;
+                }
+            }
+            cur = n.right.as_deref();
         }
-        return res
+        res
     }
 
-    /// Every pair in ascending key order. (Useful for verifying the BST invariant.)
+    /// Every `(original_title, id)` entry in ascending key order.
     pub fn in_order(&self) -> Vec<(String, i32)> {
+        self.in_order_page(0, usize::MAX)
+    }
+
+    /// Paginated in-order walk: skip `offset` entries, then return up to `limit`.
+    pub fn in_order_page(&self, offset: usize, limit: usize) -> Vec<(String, i32)> {
         let mut res = Vec::new();
+        if limit == 0 {
+            return res;
+        }
+        let mut seen = 0usize;
         let mut stack: Vec<&Node> = Vec::new();
         let mut cur = self.root.as_deref();
 
@@ -228,14 +316,21 @@ impl AvlTree {
                 stack.push(n);
                 cur = n.left.as_deref();
             }
-            if stack.is_empty() {
+            let Some(n) = stack.pop() else {
                 break;
+            };
+            for &id in &n.ids {
+                if seen >= offset {
+                    res.push((n.title.clone(), id));
+                    if res.len() >= limit {
+                        return res;
+                    }
+                }
+                seen += 1;
             }
-            let n = stack.pop().unwrap();
-            res.push((n.key.clone(), n.value));
             cur = n.right.as_deref();
         }
-        return res
+        res
     }
 
     // ---- helpers -----------------------------------------------------------
@@ -247,39 +342,29 @@ impl AvlTree {
     fn update_height(node: &mut Node) {
         let l = Self::height_of(node.left.as_deref());
         let r = Self::height_of(node.right.as_deref());
-
         node.height = 1 + std::cmp::max(l, r);
     }
 
     /// `height(left) - height(right)`. Positive means left-heavy.
     fn balance(node: &Node) -> i32 {
-        return Self::height_of(node.left.as_deref()) - Self::height_of(node.right.as_deref())
+        Self::height_of(node.left.as_deref()) - Self::height_of(node.right.as_deref())
     }
 
     fn rotate_left(mut node: Box<Node>) -> Box<Node> {
-        // make the right child new parent
         let mut pivot = node.right.take().unwrap();
-
-        // inherit old left child to old parent
         node.right = pivot.left.take();
         Self::update_height(&mut node);
-
-        // the new left child is the old parent
         pivot.left = Some(node);
         Self::update_height(&mut pivot);
-
         pivot
     }
 
     fn rotate_right(mut node: Box<Node>) -> Box<Node> {
         let mut pivot = node.left.take().unwrap();
-
         node.left = pivot.right.take();
         Self::update_height(&mut node);
-
         pivot.right = Some(node);
         Self::update_height(&mut pivot);
-
         pivot
     }
 
@@ -287,32 +372,21 @@ impl AvlTree {
     fn rebalance(mut node: Box<Node>) -> Box<Node> {
         Self::update_height(&mut node);
         let bf = Self::balance(&node);
-        if bf >= -1 && bf <= 1 {
-            return node
+        if (-1..=1).contains(&bf) {
+            return node;
         }
-        // R
-        else if bf < -1 {
+        if bf < -1 {
             if Self::balance(node.right.as_deref().unwrap()) <= 0 {
-                // RR
                 Self::rotate_left(node)
-            }
-            else {
-                // RL
+            } else {
                 node.right = Some(Self::rotate_right(node.right.take().unwrap()));
                 Self::rotate_left(node)
             }
-        }
-        // L
-        else {
-            if Self::balance(node.left.as_deref().unwrap()) < 0 {
-                // LR
-                node.left = Some(Self::rotate_left(node.left.take().unwrap()));
-                Self::rotate_right(node)
-            }
-            else {
-                // LL
-                Self::rotate_right(node)
-            }
+        } else if Self::balance(node.left.as_deref().unwrap()) < 0 {
+            node.left = Some(Self::rotate_left(node.left.take().unwrap()));
+            Self::rotate_right(node)
+        } else {
+            Self::rotate_right(node)
         }
     }
 }
@@ -324,32 +398,35 @@ mod tests {
     #[test]
     fn insert_and_get() {
         let mut t = AvlTree::new();
-        t.insert("Dune".into(), 1);
-        t.insert("Neuromancer".into(), 2);
+        assert!(t.insert("Dune", 1));
+        assert!(t.insert("Neuromancer", 2));
         assert_eq!(t.get("Dune"), Some(1));
-        assert_eq!(t.get("neuromancer"), None, "keys are case-sensitive");
+        assert_eq!(t.get("neuromancer"), Some(2), "lookups are case-insensitive");
         assert_eq!(t.get("Missing"), None);
         assert_eq!(t.len(), 2);
     }
 
     #[test]
-    fn duplicate_key_updates_value() {
+    fn duplicate_title_keeps_all_ids() {
         let mut t = AvlTree::new();
-        assert_eq!(t.insert("Dune".into(), 1), None);
-        assert_eq!(t.insert("Dune".into(), 9), Some(1));
-        assert_eq!(t.get("Dune"), Some(9));
-        assert_eq!(t.len(), 1);
+        assert!(t.insert("Dune", 1));
+        assert!(t.insert("Dune", 9));
+        assert!(!t.insert("Dune", 1), "same id must not grow the tree");
+        assert_eq!(t.len(), 2);
+        assert_eq!(t.get("Dune"), Some(1));
+        assert_eq!(t.get_all("dune"), vec![1, 9]);
+        assert_eq!(t.get_all("Missing"), Vec::<i32>::new());
     }
 
     #[test]
-    fn in_order_is_sorted() {
+    fn in_order_is_sorted_case_insensitively() {
         let mut t = AvlTree::new();
         for title in ["Dune", "Alpha", "Zebra", " Neuromancer"] {
-            t.insert(title.into(), 1);
+            t.insert(title, 1);
         }
         let keys: Vec<String> = t.in_order().into_iter().map(|(k, _)| k).collect();
-        let mut sorted = keys.clone();
-        sorted.sort();
+        let mut sorted = ["Dune", "Alpha", "Zebra", " Neuromancer"].to_vec();
+        sorted.sort_by_key(|s| s.to_lowercase());
         assert_eq!(keys, sorted);
     }
 
@@ -359,43 +436,58 @@ mod tests {
         for i in 0..1000 {
             t.insert(format!("Title {i:06}"), i);
         }
-        // An AVL tree with 1000 nodes has height <= ~15; 20 is a safe bound
-        // that a degenerate BST would fail.
         assert!(t.height() <= 20, "height was {}", t.height());
     }
 
     #[test]
-    fn range_query_is_inclusive() {
+    fn range_query_is_inclusive_and_case_insensitive() {
         let mut t = AvlTree::new();
         for (i, title) in ["Alpha", "Beta", "Gamma", "Delta"].iter().enumerate() {
-            t.insert((*title).into(), i as i32);
+            t.insert(*title, i as i32);
         }
-        let got: Vec<String> = t.range("Beta", "Gamma")
-            .into_iter().map(|(k, _)| k).collect();
+        let got: Vec<String> = t
+            .range("beta", "GAMMA", None)
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
         assert_eq!(got, vec!["Beta", "Delta", "Gamma"]);
+        assert_eq!(t.range("beta", "gamma", Some(2)).len(), 2);
+        assert!(t.range("beta", "gamma", Some(0)).is_empty());
+    }
+
+    #[test]
+    fn pagination_matches_in_order() {
+        let mut t = AvlTree::new();
+        for i in 0..10 {
+            t.insert(key(i), i as i32);
+        }
+        let all = t.in_order();
+        assert_eq!(t.in_order_page(0, 10), all);
+        assert_eq!(t.in_order_page(3, 4), all[3..7].to_vec());
+        assert!(t.in_order_page(20, 4).is_empty());
+        assert!(t.in_order_page(0, 0).is_empty());
     }
 
     #[test]
     fn remove_handles_all_child_cases() {
         let mut t = AvlTree::new();
         for (i, title) in ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"].iter().enumerate() {
-            t.insert((*title).into(), i as i32);
+            t.insert(*title, i as i32);
         }
-        assert_eq!(t.remove("Gamma"), Some(2)); // two children
-        assert_eq!(t.remove("Alpha"), Some(0)); // leaf-ish / one child
-        assert_eq!(t.remove("Missing"), None);
+        assert_eq!(t.remove("Gamma"), vec![2]); // two children
+        assert_eq!(t.remove("Alpha"), vec![0]); // leaf-ish / one child
+        assert!(t.remove("Missing").is_empty());
         assert_eq!(t.len(), 3);
         assert!(t.get("Gamma").is_none());
         let keys: Vec<String> = t.in_order().into_iter().map(|(k, _)| k).collect();
-        let mut sorted = keys.clone();
-        sorted.sort();
+        let mut sorted = ["Beta", "Delta", "Epsilon"].to_vec();
+        sorted.sort_by_key(|s| s.to_lowercase());
         assert_eq!(keys, sorted, "deletion must preserve the BST invariant");
     }
 
     // ---- invariant checker -------------------------------------------------
 
-    /// Verify the BST ordering, stored heights and balance factors at every
-    /// node, returning the recomputed height of the subtree.
+    /// Verify BST ordering, stored heights and balance factors at every node.
     fn assert_avl_invariants(node: Option<&Node>) -> i32 {
         let Some(node) = node else {
             return 0;
@@ -406,6 +498,7 @@ mod tests {
         assert_eq!(node.height, expected, "stored height mismatch at {:?}", node.key);
         let bf = lh - rh;
         assert!((-1..=1).contains(&bf), "balance factor {bf} at {:?}", node.key);
+        assert!(!node.ids.is_empty(), "node {:?} has no ids", node.key);
         if let Some(left) = node.left.as_deref() {
             assert!(left.key < node.key, "BST invariant violated at {:?}", node.key);
         }
@@ -426,15 +519,14 @@ mod tests {
         assert!(t.is_empty());
         assert_eq!(t.height(), 0);
         assert_eq!(t.get("anything"), None);
-        assert_eq!(t.remove("anything"), None);
-        assert!(t.range("A", "Z").is_empty());
+        assert!(t.remove("anything").is_empty());
+        assert!(t.range("A", "Z", None).is_empty());
         assert!(t.in_order().is_empty());
         assert_eq!(assert_avl_invariants(t.root.as_deref()), 0);
     }
 
     #[test]
     fn all_four_rotation_shapes() {
-        // In every case the middle key must end up as the root of height 2.
         let cases: [([&str; 3], &str); 4] = [
             (["C", "B", "A"], "B"), // LL
             (["A", "B", "C"], "B"), // RR
@@ -444,9 +536,9 @@ mod tests {
         for (inserts, expected_root) in cases {
             let mut t = AvlTree::new();
             for (i, k) in inserts.iter().enumerate() {
-                assert_eq!(t.insert((*k).into(), i as i32), None);
+                assert!(t.insert(*k, i as i32));
             }
-            assert_eq!(t.root.as_ref().unwrap().key, expected_root);
+            assert_eq!(t.root.as_ref().unwrap().title, expected_root);
             assert_eq!(t.height(), 2);
             assert_eq!(assert_avl_invariants(t.root.as_deref()), 2);
             let keys: Vec<String> = t.in_order().into_iter().map(|(k, _)| k).collect();
@@ -463,8 +555,6 @@ mod tests {
         }
         assert_eq!(assert_avl_invariants(t.root.as_deref()), t.height());
 
-        // Exhaustive: every (lo, hi) pair, including lo > hi, lo == hi and
-        // bounds outside the tree on either side.
         for lo in 0..=n {
             for hi in 0..=n {
                 let expected: Vec<(String, i32)> = (lo..=hi)
@@ -472,7 +562,7 @@ mod tests {
                     .map(|i| (key(i), i as i32))
                     .collect();
                 assert_eq!(
-                    t.range(&key(lo), &key(hi)),
+                    t.range(&key(lo), &key(hi), None),
                     expected,
                     "range({}, {})",
                     lo,
@@ -490,7 +580,6 @@ mod tests {
             t.insert(key(i), i as i32);
         }
 
-        // Deterministic permutation by stepping through a co-prime stride.
         let mut order: Vec<usize> = (0..n).collect();
         let mut seed = 0x9E3779B97F4A7C15u64;
         for i in (1..n).rev() {
@@ -501,10 +590,10 @@ mod tests {
         }
 
         for (step, &i) in order.iter().enumerate() {
-            assert_eq!(t.remove(&key(i)), Some(i as i32));
+            assert_eq!(t.remove(&key(i)), vec![i as i32]);
             assert_eq!(t.len(), n - step - 1);
             assert_eq!(t.get(&key(i)), None);
-            assert_eq!(t.remove(&key(n + 100)), None, "missing key must not mutate");
+            assert!(t.remove(&key(n + 100)).is_empty(), "missing key must not mutate");
             let h = assert_avl_invariants(t.root.as_deref());
             assert_eq!(h, t.height());
             assert!(h <= 12, "height grew to {h} with {} nodes", t.len());
@@ -516,7 +605,7 @@ mod tests {
         }
 
         assert!(t.is_empty());
-        assert_eq!(t.insert(key(7), 70), None);
+        assert!(t.insert(key(7), 70));
         assert_eq!(t.get(&key(7)), Some(70));
         assert_eq!(assert_avl_invariants(t.root.as_deref()), 1);
     }
@@ -528,14 +617,14 @@ mod tests {
             t.insert(key(i), i as i32);
         }
         for step in 0..12 {
-            let root_key = t.root.as_ref().unwrap().key.clone();
-            assert!(t.remove(&root_key).is_some());
+            let root_key = t.root.as_ref().unwrap().title.clone();
+            assert!(!t.remove(&root_key).is_empty());
             assert_eq!(t.len(), 11 - step);
             assert_eq!(assert_avl_invariants(t.root.as_deref()), t.height());
         }
         assert!(t.is_empty());
         for i in 0..12 {
-            assert_eq!(t.insert(key(i), (i * 2) as i32), None);
+            assert!(t.insert(key(i), (i * 2) as i32));
         }
         assert_eq!(t.len(), 12);
         assert_eq!(t.get(&key(11)), Some(22));
@@ -544,23 +633,41 @@ mod tests {
 
     #[test]
     fn unusual_keys_remain_sorted_and_searchable() {
-        let titles = ["", " ", "A", "a", "Dune", "Dune Messiah", "ä", "Éclair"];
+        let titles = ["", " ", "Dune", "Dune Messiah", "ä", "Éclair"];
         let mut t = AvlTree::new();
         for (i, title) in titles.iter().enumerate() {
-            assert_eq!(t.insert((*title).into(), i as i32), None);
+            assert!(t.insert(*title, i as i32));
         }
-        let mut sorted: Vec<&str> = titles.to_vec();
-        sorted.sort();
+        let mut expected: Vec<&str> = titles.to_vec();
+        expected.sort_by_key(|s| s.to_lowercase());
         let got: Vec<String> = t.in_order().into_iter().map(|(k, _)| k).collect();
-        assert_eq!(got, sorted);
+        assert_eq!(got, expected);
         assert_eq!(assert_avl_invariants(t.root.as_deref()), t.height());
         for (i, title) in titles.iter().enumerate() {
             assert_eq!(t.get(title), Some(i as i32));
-            assert_eq!(t.range(title, title), vec![((*title).into(), i as i32)]);
-            assert_eq!(t.remove(title), Some(i as i32));
+            assert_eq!(
+                t.range(title, title, None),
+                vec![((*title).to_string(), i as i32)]
+            );
+            assert_eq!(t.remove(title), vec![i as i32]);
             assert_eq!(assert_avl_invariants(t.root.as_deref()), t.height());
         }
         assert!(t.is_empty());
+    }
+
+    #[test]
+    fn case_variants_share_one_node() {
+        let mut t = AvlTree::new();
+        assert!(t.insert("A", 0));
+        assert!(t.insert("a", 1));
+        assert_eq!(t.len(), 2);
+        assert_eq!(t.get("a"), Some(0));
+        assert_eq!(t.get_all("A"), vec![0, 1]);
+        assert_eq!(
+            t.in_order(),
+            vec![("A".to_string(), 0), ("A".to_string(), 1)]
+        );
+        assert_eq!(assert_avl_invariants(t.root.as_deref()), t.height());
     }
 
     /// Fixed-seed xorshift so the oracle test is deterministic and never flaky.
@@ -580,39 +687,47 @@ mod tests {
         use std::collections::BTreeMap;
 
         let mut t = AvlTree::new();
-        let mut oracle: BTreeMap<String, i32> = BTreeMap::new();
+        let mut oracle: BTreeMap<String, (String, i32)> = BTreeMap::new();
         let mut rng = Rng(0x9E3779B97F4A7C15);
         let pool = 60;
 
         for _ in 0..2000 {
-            let k = key((rng.next() as usize) % pool);
+            let i = (rng.next() as usize) % pool;
+            let k = key(i);
+            let folded = k.to_lowercase();
             let op = rng.next() % 10;
             if op < 6 {
-                let v = (rng.next() % 1000) as i32;
-                let old = oracle.insert(k.clone(), v);
-                assert_eq!(t.insert(k.clone(), v), old);
+                let expected_new = !oracle.contains_key(&folded);
+                assert_eq!(t.insert(k.clone(), i as i32), expected_new);
+                oracle.insert(folded, (k, i as i32));
             } else if op < 8 {
-                let old = oracle.remove(&k);
-                assert_eq!(t.remove(&k), old);
+                let expected: Vec<i32> = oracle
+                    .remove(&folded)
+                    .map(|(_, id)| vec![id])
+                    .unwrap_or_default();
+                assert_eq!(t.remove(&k), expected);
             } else if op == 8 {
-                assert_eq!(t.get(&k), oracle.get(&k).copied());
+                assert_eq!(
+                    t.get(&k),
+                    oracle.get(&folded).map(|(_, id)| *id)
+                );
             } else {
                 let lo = key((rng.next() as usize) % (pool + 1));
                 let hi = key((rng.next() as usize) % (pool + 1));
-                if lo > hi {
-                    assert!(t.range(&lo, &hi).is_empty());
+                if lo.to_lowercase() > hi.to_lowercase() {
+                    assert!(t.range(&lo, &hi, None).is_empty());
                 } else {
                     let expected: Vec<(String, i32)> = oracle
-                        .range(lo.clone()..=hi.clone())
-                        .map(|(k, &v)| (k.clone(), v))
+                        .range(lo.to_lowercase()..=hi.to_lowercase())
+                        .map(|(_, (title, id))| (title.clone(), *id))
                         .collect();
-                    assert_eq!(t.range(&lo, &hi), expected);
+                    assert_eq!(t.range(&lo, &hi, None), expected);
                 }
             }
             assert_eq!(t.len(), oracle.len());
             let expected_pairs: Vec<(String, i32)> = oracle
-                .iter()
-                .map(|(k, &v)| (k.clone(), v))
+                .values()
+                .map(|(title, id)| (title.clone(), *id))
                 .collect();
             assert_eq!(t.in_order(), expected_pairs);
             let h = assert_avl_invariants(t.root.as_deref());

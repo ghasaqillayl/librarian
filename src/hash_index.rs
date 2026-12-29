@@ -41,67 +41,84 @@ impl HashIndex {
         self.len == 0
     }
 
-    /// FNV-1a over the raw bytes, then modulo the bucket count.
-    fn hash(&self, key: &str) -> usize {
+    /// FNV-1a over the raw bytes, then modulo the given bucket count.
+    fn hash_for(key: &str, slots: usize) -> usize {
         let mut h: u64 = XORCONST;
         for b in key.bytes() {
             h ^= b as u64;
             h = h.wrapping_mul(MULCONST);
         }
-        
-        (h as usize) % self.buckets.len()
+
+        (h as usize) % slots
+    }
+
+    /// FNV-1a over the raw bytes, then modulo the bucket count.
+    fn hash(&self, key: &str) -> usize {
+        Self::hash_for(key, self.buckets.len())
+    }
+
+    /// Double the bucket array and rehash every existing entry into it.
+    fn grow(&mut self) {
+        let new_slots = self.buckets.len() * 2;
+        let mut new_buckets: Vec<Vec<(String, i32)>> =
+            (0..new_slots).map(|_| Vec::new()).collect();
+        for bucket in self.buckets.drain(..) {
+            for (k, v) in bucket {
+                let idx = Self::hash_for(&k, new_slots);
+                new_buckets[idx].push((k, v));
+            }
+        }
+        self.buckets = new_buckets;
     }
 
     /// Insert or replace a key. Returns the previous id, if any.
     pub fn insert(&mut self, isbn: &str, id: i32) -> Option<i32> {
         let h = self.hash(isbn);
-        let b = self.buckets.get_mut(h).unwrap();
-        if let Some(t) = b.iter_mut().find(|x| x.0 == isbn.to_string()) {
+        if let Some(t) = self.buckets[h].iter_mut().find(|x| x.0 == isbn) {
             let o = t.1;
             t.1 = id;
-            return Some(o)
+            return Some(o);
         }
-        else {
-            b.push((isbn.to_string(), id));
-            self.len += 1;
-            return None
-        }
+
+        // Grow when load factor would exceed 0.75, then re-hash into the new table.
+        let idx = if (self.len + 1) * 4 > self.buckets.len() * 3 {
+            self.grow();
+            self.hash(isbn)
+        } else {
+            h
+        };
+        self.buckets[idx].push((isbn.to_string(), id));
+        self.len += 1;
+        None
     }
 
     /// Look up a key by ISBN.
     pub fn get(&self, isbn: &str) -> Option<i32> {
         let h = self.hash(isbn);
-        match self.buckets.get(h) {
-            Some(b) => {
-                if let Some(o) = b.iter().find(|x| *x.0 == isbn.to_string()) {
-                    Some(o.1)
-                }
-                else {
-                    None
-                }
-            }
-            None => None
-        }
+        self.buckets
+            .get(h)
+            .and_then(|bucket| bucket.iter().find(|x| x.0 == isbn))
+            .map(|x| x.1)
     }
 
     /// Remove a key, returning its id.
     pub fn remove(&mut self, isbn: &str) -> Option<i32> {
         let h = self.hash(isbn);
-        let b = self.buckets.get_mut(h);
-        match b {
-            Some(v) => {
-                if let Some(o) = v.iter_mut().position(|x| *x.0 == isbn.to_string()) {
-                    let res = Some(v[o].1);
-                    v.remove(o);
-                    self.len -= 1;
-                    res
-                }
-                else {
-                    None
-                }
-            }
-            None => None
-        }
+        let bucket = self.buckets.get_mut(h)?;
+        let pos = bucket.iter().position(|x| x.0 == isbn)?;
+        let (_, id) = bucket.swap_remove(pos);
+        self.len -= 1;
+        Some(id)
+    }
+
+    /// Current load factor (`len / slots`).
+    pub fn load_factor(&self) -> f64 {
+        self.len as f64 / self.buckets.len() as f64
+    }
+
+    /// Number of buckets currently allocated.
+    pub fn capacity(&self) -> usize {
+        self.buckets.len()
     }
 }
 
@@ -226,5 +243,30 @@ mod tests {
         }
         assert_eq!(h.len(), 0);
         assert!(h.is_empty());
+    }
+
+    #[test]
+    fn grows_and_rehashes_when_load_factor_exceeded() {
+        let mut h = HashIndex::with_capacity(4);
+        // 3 inserts fit within 0.75 load factor (3/4 = 0.75).
+        for i in 0..3 {
+            assert_eq!(h.insert(&format!("k-{i}"), i), None);
+        }
+        assert_eq!(h.buckets.len(), 4);
+
+        // Updating an existing key should not trigger a resize.
+        assert_eq!(h.insert("k-1", 10), Some(1));
+        assert_eq!(h.buckets.len(), 4);
+
+        // 4th distinct key pushes load factor past 0.75, doubling buckets to 8.
+        assert_eq!(h.insert("k-3", 3), None);
+        assert_eq!(h.buckets.len(), 8);
+
+        // All keys remain reachable after rehashing.
+        assert_eq!(h.get("k-0"), Some(0));
+        assert_eq!(h.get("k-1"), Some(10));
+        assert_eq!(h.get("k-2"), Some(2));
+        assert_eq!(h.get("k-3"), Some(3));
+        assert_eq!(h.len(), 4);
     }
 }

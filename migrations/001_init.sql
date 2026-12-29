@@ -12,10 +12,12 @@ CREATE TABLE IF NOT EXISTS books (
 );
 
 -- Undirected edge, normalised so a < b. The CHECK plus the primary key make
--- duplicate and self-loop edges impossible at the storage layer.
+-- duplicate and self-loop edges impossible at the storage layer. `weight` is
+-- the number of times the pair was borrowed together.
 CREATE TABLE IF NOT EXISTS checkouts (
-    a INTEGER NOT NULL REFERENCES books(id),
-    b INTEGER NOT NULL REFERENCES books(id),
+    a      INTEGER NOT NULL REFERENCES books(id),
+    b      INTEGER NOT NULL REFERENCES books(id),
+    weight INTEGER NOT NULL DEFAULT 1 CHECK (weight >= 1),
     PRIMARY KEY (a, b),
     CHECK (a < b)
 );

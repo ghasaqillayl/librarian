@@ -58,8 +58,8 @@ fn run(n: usize) -> Row {
 
     let mut trie = Trie::new();
     let t = Instant::now();
-    for title in &titles {
-        trie.insert(title);
+    for (i, title) in titles.iter().enumerate() {
+        trie.insert(i as i32, title);
     }
     let trie_insert = ms(t.elapsed());
     let t = Instant::now();
