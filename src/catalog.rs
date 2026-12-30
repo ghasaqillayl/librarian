@@ -5,12 +5,12 @@
 
 use std::collections::HashMap;
 
-use crate::avl::AvlTree;
 use crate::errors::{LibrarianError, Result};
-use crate::graph::CoBorrowGraph;
-use crate::hash_index::HashIndex;
 use crate::normalise_isbn;
-use crate::trie::Trie;
+use crate::structs::avl::AvlTree;
+use crate::structs::graph::CoBorrowGraph;
+use crate::structs::hash_index::HashIndex;
+use crate::structs::trie::Trie;
 
 pub type BookId = i32;
 
@@ -229,8 +229,10 @@ mod tests {
 
     fn sample() -> Catalog {
         let mut c = Catalog::new(10);
-        c.add_book(0, "9780000000001", "Dune", "Frank Herbert").unwrap();
-        c.add_book(1, "9780000000002", "Dune Messiah", "Frank Herbert").unwrap();
+        c.add_book(0, "9780000000001", "Dune", "Frank Herbert")
+            .unwrap();
+        c.add_book(1, "9780000000002", "Dune Messiah", "Frank Herbert")
+            .unwrap();
         c
     }
 
@@ -268,8 +270,14 @@ mod tests {
     #[test]
     fn checkout_validates_books_and_rejects_self_loops() {
         let mut c = sample();
-        assert_eq!(c.record_checkout(0, 99), Err(LibrarianError::BookNotFound(99)));
-        assert_eq!(c.record_checkout(0, 0), Err(LibrarianError::SelfLoop { id: 0 }));
+        assert_eq!(
+            c.record_checkout(0, 99),
+            Err(LibrarianError::BookNotFound(99))
+        );
+        assert_eq!(
+            c.record_checkout(0, 0),
+            Err(LibrarianError::SelfLoop { id: 0 })
+        );
         c.record_checkout(0, 1).unwrap();
         c.record_checkout(0, 1).unwrap();
         assert_eq!(c.neighbors(0)[0].1, 2);
@@ -278,14 +286,20 @@ mod tests {
     #[test]
     fn facade_paging_range_path_and_stats() {
         let mut c = sample();
-        c.add_book(5, "9780000000005", "1984", "George Orwell").unwrap();
+        c.add_book(5, "9780000000005", "1984", "George Orwell")
+            .unwrap();
         assert_eq!(c.find_by_title("DUNE MESSIAH")[0].id, 1);
         assert_eq!(c.list_by_title(0, 2).len(), 2);
         assert_eq!(c.list_by_title(2, 2).len(), 1);
         assert_eq!(c.title_range("dune", "dune messiah", None).len(), 2);
         c.record_checkout(0, 1).unwrap();
         c.record_checkout(1, 5).unwrap();
-        let path: Vec<i32> = c.shortest_path(0, 5).unwrap().into_iter().map(|b| b.id).collect();
+        let path: Vec<i32> = c
+            .shortest_path(0, 5)
+            .unwrap()
+            .into_iter()
+            .map(|b| b.id)
+            .collect();
         assert_eq!(path, vec![0, 1, 5]);
         let stats = c.stats();
         assert_eq!(stats.books, 3);
@@ -298,8 +312,18 @@ mod tests {
     fn from_snapshot_preserves_sparse_ids_and_weights() {
         let c = Catalog::from_snapshot(
             vec![
-                (5, "9780000000005".to_string(), "1984".to_string(), "Orwell".to_string()),
-                (9, "9780000000009".to_string(), "Dune".to_string(), "Herbert".to_string()),
+                (
+                    5,
+                    "9780000000005".to_string(),
+                    "1984".to_string(),
+                    "Orwell".to_string(),
+                ),
+                (
+                    9,
+                    "9780000000009".to_string(),
+                    "Dune".to_string(),
+                    "Herbert".to_string(),
+                ),
             ],
             vec![(5, 9, 3)],
         )
@@ -314,9 +338,12 @@ mod tests {
     #[test]
     fn autocomplete_is_case_insensitive_for_stored_titles_and_queries() {
         let mut c = Catalog::new(10);
-        c.add_book(0, "9780000000010", "Dune", "Frank Herbert").unwrap();
-        c.add_book(1, "9780000000011", "DUNE MESSIAH", "Frank Herbert").unwrap();
-        c.add_book(2, "9780000000012", "Children of Dune", "Frank Herbert").unwrap();
+        c.add_book(0, "9780000000010", "Dune", "Frank Herbert")
+            .unwrap();
+        c.add_book(1, "9780000000011", "DUNE MESSIAH", "Frank Herbert")
+            .unwrap();
+        c.add_book(2, "9780000000012", "Children of Dune", "Frank Herbert")
+            .unwrap();
 
         let lower: Vec<i32> = c.autocomplete("dune", 10).iter().map(|b| b.id).collect();
         let upper: Vec<i32> = c.autocomplete("DUNE", 10).iter().map(|b| b.id).collect();
@@ -329,7 +356,8 @@ mod tests {
     #[test]
     fn remove_book_cleans_every_index_and_shrinks_the_graph() {
         let mut c = sample();
-        c.add_book(5, "9780000000005", "1984", "George Orwell").unwrap();
+        c.add_book(5, "9780000000005", "1984", "George Orwell")
+            .unwrap();
         c.record_checkout(0, 1).unwrap();
         c.record_checkout(1, 5).unwrap();
         assert_eq!(c.stats().graph_nodes, 3);
@@ -355,8 +383,10 @@ mod tests {
     #[test]
     fn remove_book_keeps_other_book_with_same_title() {
         let mut c = Catalog::new(10);
-        c.add_book(0, "9780000000020", "Dune", "Frank Herbert").unwrap();
-        c.add_book(1, "9780000000021", "Dune", "Frank Herbert").unwrap();
+        c.add_book(0, "9780000000020", "Dune", "Frank Herbert")
+            .unwrap();
+        c.add_book(1, "9780000000021", "Dune", "Frank Herbert")
+            .unwrap();
 
         c.remove_book(0).unwrap();
 

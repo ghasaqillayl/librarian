@@ -1,4 +1,8 @@
 /target
+/data
 .env
 *.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+*.gz
 PLAN.md

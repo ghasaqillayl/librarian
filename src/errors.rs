@@ -19,6 +19,8 @@ pub enum LibrarianError {
     InvalidWeight,
     #[error("database error: {0}")]
     Database(String),
+    #[error("csv error: {0}")]
+    Csv(String),
 }
 
 pub type Result<T> = std::result::Result<T, LibrarianError>;

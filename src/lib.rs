@@ -5,14 +5,12 @@
 //! tree, hash index, prefix trie and co-borrow graph are all written from
 //! scratch. `sqlx` is used only as persistence plumbing.
 
-pub mod avl;
+pub mod appstate;
 pub mod catalog;
 pub mod db;
 pub mod errors;
-pub mod graph;
-pub mod hash_index;
-pub mod trie;
-
+pub mod server;
+pub mod structs;
 /// Lowercase alphanumeric key used by the trie and AVL ordering.
 pub fn normalise(s: &str) -> String {
     s.chars()

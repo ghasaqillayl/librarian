@@ -3,9 +3,9 @@
 //! Panics with "not yet implemented" until the algorithm bodies exist — that
 //! is expected in scaffold mode.
 
-use librarian::avl::AvlTree;
-use librarian::hash_index::HashIndex;
-use librarian::trie::Trie;
+use librarian::structs::avl::AvlTree;
+use librarian::structs::hash_index::HashIndex;
+use librarian::structs::trie::Trie;
 use std::fs;
 use std::time::{Duration, Instant};
 
@@ -111,7 +111,13 @@ fn csv(rows: &[Row]) -> String {
     for r in rows {
         out.push_str(&format!(
             "{},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{}\n",
-            r.n, r.trie_insert, r.trie_prefix, r.hash_insert, r.hash_get, r.avl_insert, r.avl_get,
+            r.n,
+            r.trie_insert,
+            r.trie_prefix,
+            r.hash_insert,
+            r.hash_get,
+            r.avl_insert,
+            r.avl_get,
             r.avl_height
         ));
     }
