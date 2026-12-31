@@ -1,29 +1,46 @@
-//! Undirected weighted co-borrow graph used for recommendations.
+//! Undirected, time-aware weighted co-borrow graph used for recommendations.
 //!
 //! Vertices are book ids. An edge means "these two books were checked out by
-//! the same member"; its weight is the number of times that happened. The
-//! adjacency list is keyed by book id in a `HashMap`, so sparse ids (gaps from
-//! deleted rows) do not allocate empty slots for every missing id. Deleting a
-//! node removes its key and every incident reverse edge, then shrinks the map.
+//! the same member"; `Edge.weight` is the lifetime event count while `Edge.score`
+//! is an exponentially decayed weight (half-life 90 days by default) so recent
+//! co-borrows outrank older high-count edges. `last_coborrow_at` is kept for
+//! display. The adjacency list is keyed by book id so sparse ids allocate no
+//! empty slots; deleting a node removes its key and reverse edges.
 //!
 //! Complexity targets:
-//! - `add_edge`: O(1) average
+//! - `add_edge` / `add_timed_edge`: O(deg)
 //! - `remove_node` / `remove_edge`: O(deg)
 //! - `shortest_path`: O(V + E) BFS
-//! - `recommend`: O((V + E) log V + k log k) Dijkstra, k = candidates returned
+//! - `recommend_at`: O((V + E) log V) worst case, stops early after `limit`
+//!   finalized nodes (Dijkstra finalizes in increasing cost order)
 
 use std::cmp::Ordering as CmpOrdering;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
+use chrono::{DateTime, Utc};
+
 use crate::errors::{LibrarianError, Result};
 
-/// One unit of weighted shortest-path distance = one hop on an edge of weight 1.
+/// One unit of weighted shortest-path distance = one hop on an edge of score 1.
 const DIST_SCALE: u64 = 1000;
-const MIN_EDGE_COST: u64 = 1;
+const MIN_EDGE_COST: u64 = 10;
+pub const DEFAULT_HALF_LIFE_DAYS: f64 = 90.0;
+const SECONDS_PER_DAY: f64 = 86_400.0;
+
+/// Metadata stored on each undirected edge.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Edge {
+    /// Lifetime number of co-borrow events.
+    pub weight: u32,
+    /// Time-decayed co-borrow score at the catalog snapshot.
+    pub score: f64,
+    /// Timestamp of the newest co-borrow event (for display).
+    pub last_coborrow_at: Option<DateTime<Utc>>,
+}
 
 /// Adjacency-list representation of the co-borrow graph.
 pub struct CoBorrowGraph {
-    adj: HashMap<i32, Vec<(i32, u32)>>,
+    adj: HashMap<i32, Vec<(i32, Edge)>>,
 }
 
 #[derive(Copy, Clone)]
@@ -38,15 +55,12 @@ impl PartialEq for QueueItem {
         self.cost == other.cost && self.hops == other.hops && self.node == other.node
     }
 }
-
 impl Eq for QueueItem {}
-
 impl PartialOrd for QueueItem {
     fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {
         Some(self.cmp(other))
     }
 }
-
 impl Ord for QueueItem {
     fn cmp(&self, other: &Self) -> CmpOrdering {
         // Reverse so `BinaryHeap` behaves as a min-heap by cost, then hops.
@@ -65,7 +79,6 @@ impl Default for CoBorrowGraph {
 }
 
 impl CoBorrowGraph {
-    /// Creates a new CoBorrow graph.
     pub fn new() -> Self {
         Self {
             adj: HashMap::new(),
@@ -91,52 +104,76 @@ impl CoBorrowGraph {
         self.adj.values().map(Vec::len).sum::<usize>() / 2
     }
 
-    /// Make sure `node` exists as a vertex (even if it has no edges yet).
     pub fn ensure_node(&mut self, node: i32) -> Result<()> {
         usize::try_from(node).map_err(|_| LibrarianError::InvalidId(node))?;
         self.adj.entry(node).or_default();
         Ok(())
     }
 
-    /// Add an undirected edge with weight 1, incrementing if it already exists.
+    /// Add an undirected edge with raw weight 1 and score 1 (used by CLI/tests).
     pub fn add_edge(&mut self, a: i32, b: i32) -> Result<()> {
         self.add_edge_weight(a, b, 1)
     }
 
-    /// Add `weight` to an undirected edge, creating it if needed.
+    /// Add `weight` raw units and `weight` score units (used by CLI/tests).
     pub fn add_edge_weight(&mut self, a: i32, b: i32, weight: u32) -> Result<()> {
+        self.add_timed_edge(a, b, weight, weight as f64, None)
+    }
+
+    /// Add a co-borrow event with explicit decayed score and timestamp.
+    pub fn add_timed_edge(
+        &mut self,
+        a: i32,
+        b: i32,
+        weight: u32,
+        score: f64,
+        last_coborrow_at: Option<DateTime<Utc>>,
+    ) -> Result<()> {
         if weight == 0 {
+            return Err(LibrarianError::InvalidWeight);
+        }
+        if !score.is_finite() || score <= 0.0 {
             return Err(LibrarianError::InvalidWeight);
         }
         if a == b {
             return Err(LibrarianError::SelfLoop { id: a });
         }
-        // Validate both ids before touching the map.
         usize::try_from(a).map_err(|_| LibrarianError::InvalidId(a))?;
         usize::try_from(b).map_err(|_| LibrarianError::InvalidId(b))?;
 
-        Self::add_weight(&mut self.adj, a, b, weight);
-        Self::add_weight(&mut self.adj, b, a, weight);
+        let edge = Edge {
+            weight,
+            score,
+            last_coborrow_at,
+        };
+        Self::add_edge_entry(&mut self.adj, a, b, edge);
+        Self::add_edge_entry(&mut self.adj, b, a, edge);
         Ok(())
     }
 
-    fn add_weight(adj: &mut HashMap<i32, Vec<(i32, u32)>>, from: i32, to: i32, weight: u32) {
+    fn add_edge_entry(adj: &mut HashMap<i32, Vec<(i32, Edge)>>, from: i32, to: i32, edge: Edge) {
         let edges = adj.entry(from).or_default();
-        if let Some(edge) = edges.iter_mut().find(|(id, _)| *id == to) {
-            edge.1 = edge.1.saturating_add(weight);
+        if let Some(entry) = edges.iter_mut().find(|(id, _)| *id == to) {
+            entry.1.weight = entry.1.weight.saturating_add(edge.weight);
+            entry.1.score += edge.score;
+            entry.1.last_coborrow_at = match (entry.1.last_coborrow_at, edge.last_coborrow_at) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (Some(a), None) => Some(a),
+                (None, b) => b,
+            };
         } else {
-            edges.push((to, weight));
+            edges.push((to, edge));
         }
     }
 
-    /// Remove an edge between two vertices, returning its weight if it existed.
+    /// Remove an edge between two vertices, returning its raw weight if present.
     pub fn remove_edge(&mut self, a: i32, b: i32) -> Option<u32> {
         let weight = self
             .adj
             .get(&a)?
             .iter()
             .find(|(id, _)| *id == b)
-            .map(|(_, weight)| *weight)?;
+            .map(|(_, edge)| edge.weight)?;
         if let Some(edges) = self.adj.get_mut(&a) {
             edges.retain(|(id, _)| *id != b);
         }
@@ -146,8 +183,7 @@ impl CoBorrowGraph {
         Some(weight)
     }
 
-    /// Delete a vertex and all edges incident to it, then reclaim map capacity.
-    /// Returns `true` if the vertex existed.
+    /// Delete a vertex and all incident edges, reclaiming map capacity.
     pub fn remove_node(&mut self, node: i32) -> bool {
         let Some(edges) = self.adj.remove(&node) else {
             return false;
@@ -161,47 +197,67 @@ impl CoBorrowGraph {
         true
     }
 
-    /// The neighbours of a vertex (order is not significant).
-    pub fn neighbors(&self, node: i32) -> &[(i32, u32)] {
+    /// The neighbours of a vertex with their edge metadata.
+    pub fn neighbors(&self, node: i32) -> &[(i32, Edge)] {
         self.adj.get(&node).map_or(&[], |vec| &vec[..])
     }
 
-    /// Weight of the edge between two vertices, if present.
+    /// Lifetime weight of the edge between two vertices, if present.
     pub fn edge_weight(&self, a: i32, b: i32) -> Option<u32> {
         self.neighbors(a)
             .iter()
             .find(|(id, _)| *id == b)
-            .map(|(_, weight)| *weight)
+            .map(|(_, edge)| edge.weight)
     }
 
     pub fn degree(&self, node: i32) -> usize {
         self.adj.get(&node).map_or(0, Vec::len)
     }
 
-    /// Sum of weights of all edges incident to `node`.
+    /// Sum of raw weights of all edges incident to `node`.
     pub fn weighted_degree(&self, node: i32) -> u32 {
         self.adj
             .get(&node)
-            .map_or(0, |vec| vec.iter().map(|(_, weight)| *weight).sum())
+            .map_or(0, |vec| vec.iter().map(|(_, edge)| edge.weight).sum())
     }
 
-    /// Books within `max_depth` hops of `seed`, excluding the seed itself.
-    ///
-    /// Uses Dijkstra where an edge of weight `w` costs `1 / w`, so books more
-    /// frequently borrowed together are treated as closer. Return
-    /// `(book_id, weighted_distance)` pairs ordered by: smaller distance first,
-    /// then higher degree, then smaller id as a stable tie-break. Return at most
-    /// `limit` pairs.
+    /// Recommendations using default half-life and no extra elapsed decay.
     pub fn recommend(&self, seed: i32, max_depth: usize, limit: usize) -> Vec<(i32, f64)> {
+        self.recommend_at(seed, max_depth, limit, DEFAULT_HALF_LIFE_DAYS, Utc::now(), Utc::now())
+            .into_iter()
+            .map(|(id, distance, _, _)| (id, distance))
+            .collect()
+    }
+
+    /// Time-aware recommendations. Edge cost uses the decayed score, further
+    /// decayed by `(now - snapshot_at) / half_life_days` so recommendations stay
+    /// recency-aware between catalog refreshes. Stops as soon as `limit` nodes
+    /// are finalized (Dijkstra order guarantees no later node can be closer).
+    /// Returns `(book_id, distance, effective_score, last_coborrow_at)`.
+    pub fn recommend_at(
+        &self,
+        seed: i32,
+        max_depth: usize,
+        limit: usize,
+        half_life_days: f64,
+        now: DateTime<Utc>,
+        snapshot_at: DateTime<Utc>,
+    ) -> Vec<(i32, f64, f64, Option<DateTime<Utc>>)> {
         if limit == 0 || max_depth == 0 || !self.adj.contains_key(&seed) {
             return Vec::new();
         }
+        let half_life = half_life_days.max(1.0);
+        let elapsed_days = (now - snapshot_at)
+            .num_seconds()
+            .max(0) as f64
+            / SECONDS_PER_DAY;
+        let global_decay = 0.5_f64.powf(elapsed_days / half_life);
 
         let mut dist: HashMap<i32, u64> = HashMap::new();
         let mut hops: HashMap<i32, usize> = HashMap::new();
         let mut finalized: HashSet<i32> = HashSet::new();
         let mut heap = BinaryHeap::new();
-        let mut candidates: Vec<(i32, u64)> = Vec::new();
+        let mut found: Vec<(i32, u64, Option<DateTime<Utc>>)> = Vec::new();
 
         dist.insert(seed, 0);
         hops.insert(seed, 0);
@@ -213,26 +269,34 @@ impl CoBorrowGraph {
 
         while let Some(item) = heap.pop() {
             let node = item.node;
-            if finalized.contains(&node) {
-                continue;
-            }
-            if item.cost > dist.get(&node).copied().unwrap_or(u64::MAX) {
+            if finalized.contains(&node) || item.cost > dist.get(&node).copied().unwrap_or(u64::MAX)
+            {
                 continue;
             }
             finalized.insert(node);
 
             if node != seed {
-                candidates.push((node, item.cost));
+                let edge = self
+                    .adj
+                    .get(&seed)
+                    .and_then(|edges| edges.iter().find(|(id, _)| *id == node))
+                    .map(|(_, edge)| *edge);
+                found.push((node, item.cost, edge.and_then(|e| e.last_coborrow_at)));
+                if found.len() >= limit {
+                    break;
+                }
             }
             if item.hops >= max_depth {
                 continue;
             }
 
-            for &(neighbor, weight) in self.neighbors(node) {
+            for &(neighbor, edge) in self.neighbors(node) {
                 if finalized.contains(&neighbor) {
                     continue;
                 }
-                let edge_cost = (DIST_SCALE / u64::from(weight.max(1))).max(MIN_EDGE_COST);
+                let effective_score = (edge.score * global_decay).max(f64::MIN_POSITIVE);
+                let edge_cost =
+                    (DIST_SCALE as f64 / effective_score).max(MIN_EDGE_COST as f64) as u64;
                 let new_cost = item.cost.saturating_add(edge_cost);
                 let new_hops = item.hops + 1;
 
@@ -250,11 +314,20 @@ impl CoBorrowGraph {
             }
         }
 
-        candidates.sort_by_key(|&(id, cost)| (cost, std::cmp::Reverse(self.degree(id)), id));
-        candidates.truncate(limit);
-        candidates
+        found.sort_by_key(|&(id, cost, _)| (cost, std::cmp::Reverse(self.degree(id)), id));
+        found.truncate(limit);
+        found
             .into_iter()
-            .map(|(id, cost)| (id, cost as f64 / DIST_SCALE as f64))
+            .map(|(id, cost, last)| {
+                // Recover the direct edge score for display when available.
+                let score = self
+                    .adj
+                    .get(&seed)
+                    .and_then(|edges| edges.iter().find(|(n, _)| *n == id))
+                    .map(|(_, edge)| edge.score * global_decay)
+                    .unwrap_or(0.0);
+                (id, cost as f64 / DIST_SCALE as f64, score, last)
+            })
             .collect()
     }
 
@@ -270,19 +343,16 @@ impl CoBorrowGraph {
         let mut visited = HashSet::new();
         let mut parent: HashMap<i32, i32> = HashMap::new();
         let mut queue: VecDeque<i32> = VecDeque::new();
-
         queue.push_back(from);
         visited.insert(from);
 
         let mut found = false;
-
         while let Some(node) = queue.pop_front() {
-            for &(neighbor, _weight) in self.neighbors(node) {
+            for &(neighbor, _) in self.neighbors(node) {
                 if !self.adj.contains_key(&neighbor) || !visited.insert(neighbor) {
                     continue;
                 }
                 parent.insert(neighbor, node);
-
                 if neighbor == to {
                     found = true;
                     break;
@@ -293,7 +363,6 @@ impl CoBorrowGraph {
                 break;
             }
         }
-
         if !found {
             return None;
         }
@@ -312,6 +381,7 @@ impl CoBorrowGraph {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Duration as ChronoDuration;
 
     fn chain() -> CoBorrowGraph {
         let mut g = CoBorrowGraph::with_nodes(5);
@@ -326,7 +396,7 @@ mod tests {
         let g = chain();
         assert_eq!(g.shortest_path(0, 3), Some(vec![0, 1, 2, 3]));
         assert_eq!(g.shortest_path(3, 0), Some(vec![3, 2, 1, 0]));
-        assert_eq!(g.shortest_path(0, 4), None); // vertex 4 is isolated
+        assert_eq!(g.shortest_path(0, 4), None);
     }
 
     #[test]
@@ -335,7 +405,6 @@ mod tests {
         let got = g.recommend(0, 2, 10);
         let ids: Vec<i32> = got.iter().map(|(id, _)| *id).collect();
         assert_eq!(ids, vec![1, 2]);
-        assert!(ids.contains(&1) && !ids.contains(&0));
         assert_eq!(got[0].1, 1.0);
         assert_eq!(got[1].1, 2.0);
     }
@@ -370,6 +439,46 @@ mod tests {
     }
 
     #[test]
+    fn recency_beats_older_high_count_edges() {
+        let now = Utc::now();
+        let mut g = CoBorrowGraph::new();
+        for id in [0, 1, 2] {
+            g.ensure_node(id).unwrap();
+        }
+        // Ten events a year ago: score ≈ 10 * 0.5^(365/90) ≈ 0.59
+        g.add_timed_edge(0, 1, 10, 0.59, Some(now - ChronoDuration::days(365)))
+            .unwrap();
+        // One event today: score = 1.0
+        g.add_timed_edge(0, 2, 1, 1.0, Some(now)).unwrap();
+
+        let got = g.recommend_at(0, 1, 10, 90.0, now, now);
+        assert_eq!(got[0].0, 2, "recent edge must outrank old high-count edge");
+        assert!(got[0].1 < got[1].1);
+    }
+
+    #[test]
+    fn lazy_decay_reduces_old_scores_between_refreshes() {
+        let now = Utc::now();
+        let mut g = CoBorrowGraph::new();
+        g.add_timed_edge(0, 1, 1, 1.0, Some(now)).unwrap();
+        let fresh = g.recommend_at(0, 1, 10, 90.0, now, now);
+        let later = g.recommend_at(0, 1, 10, 90.0, now + ChronoDuration::days(90), now);
+        assert!((later[0].1 - 2.0).abs() < 0.01, "one half-life doubles distance");
+        assert_eq!(fresh[0].1, 1.0);
+    }
+
+    #[test]
+    fn early_exit_matches_full_expansion() {
+        let mut g = CoBorrowGraph::with_nodes(8);
+        for i in 1..8 {
+            g.add_edge(0, i).unwrap();
+        }
+        let full = g.recommend(0, 2, 100);
+        let limited = g.recommend(0, 2, 3);
+        assert_eq!(limited, full[..3]);
+    }
+
+    #[test]
     fn limit_is_enforced() {
         let g = chain();
         assert_eq!(g.recommend(0, 4, 2).len(), 2);
@@ -395,8 +504,9 @@ mod tests {
     fn sparse_ids_only_allocate_used_nodes() {
         let mut g = CoBorrowGraph::with_nodes(0);
         g.add_edge(5, 9).unwrap();
-        assert_eq!(g.node_count(), 2, "gaps in ids must not allocate empty nodes");
-        assert_eq!(g.neighbors(5), &[(9, 1)]);
+        assert_eq!(g.node_count(), 2);
+        assert_eq!(g.neighbors(5)[0].0, 9);
+        assert_eq!(g.neighbors(5)[0].1.weight, 1);
         assert_eq!(g.degree(9), 1);
         assert_eq!(g.weighted_degree(9), 1);
         assert_eq!(g.degree(-1), 0);

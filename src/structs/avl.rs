@@ -1,28 +1,33 @@
-//! Self-balancing AVL tree keyed by case-insensitive title, storing book ids.
+//! Self-balancing AVL tree keyed by accent-insensitive title, storing book ids.
 //!
-//! Every node keeps an explicit `height`, and after each mutation the tree is
-//! rebalanced with single/double rotations. Keys are folded to lowercase for
-//! comparison/ordering while the original title spelling is preserved for
-//! display. Multiple books with the same title share one node and keep all of
-//! their ids, so duplicate titles no longer overwrite each other.
+//! Every node keeps an explicit `height` and `size` (number of `(title, id)`
+//! entries in its subtree), refreshed by `update` after each mutation and
+//! rotation. Keys are folded with `normalise` (NFKD accent folding) while the
+//! original title spelling is preserved for display. Multiple books with the
+//! same title share one node and keep all of their ids.
 //!
 //! Complexity targets:
 //! - `insert` / `get` / `remove`: O(log n)
 //! - `range`: O(log n + k), k = results returned
 //! - `in_order`: O(n)
-//! - `in_order_page`: O(offset + limit + log n)
+//! - `in_order_page`: O(log n + limit + matches), using subtree `size` to skip
+//!   whole branches instead of walking `offset` entries
 
 use std::cmp::Ordering;
 
+use crate::fold_key;
+
 /// A node in the AVL tree.
 struct Node {
-    /// Lowercase comparison key.
+    /// Normalised comparison key.
     key: String,
     /// Original title spelling for display.
     title: String,
     /// All book ids with this title, kept sorted ascending.
     ids: Vec<i32>,
     height: i32,
+    /// Number of `(title, id)` entries in this subtree (including duplicates at this node).
+    size: usize,
     left: Option<Box<Node>>,
     right: Option<Box<Node>>,
 }
@@ -58,8 +63,13 @@ impl AvlTree {
         Self::height_of(self.root.as_deref())
     }
 
+    /// Total number of `(title, id)` entries in the tree (equals `len()`).
+    pub fn size(&self) -> usize {
+        Self::size_of(self.root.as_deref())
+    }
+
     /// Insert a book id under `title`. Returns `true` when a new id was added;
-    /// re-inserting the same id is a no-op. Titles with the same lowercase key
+    /// re-inserting the same id is a no-op. Titles with the same normalised key
     /// share a node instead of overwriting each other.
     pub fn insert(&mut self, title: impl Into<String>, id: i32) -> bool {
         let (new_root, inserted) = Self::insert_node(self.root.take(), title.into(), id);
@@ -71,7 +81,7 @@ impl AvlTree {
     }
 
     fn insert_node(node: Option<Box<Node>>, title: String, id: i32) -> (Box<Node>, bool) {
-        let key = title.to_lowercase();
+        let key = fold_key(&title);
         let Some(mut node) = node else {
             return (
                 Box::new(Node {
@@ -79,6 +89,7 @@ impl AvlTree {
                     title,
                     ids: vec![id],
                     height: 1,
+                    size: 1,
                     left: None,
                     right: None,
                 }),
@@ -93,6 +104,7 @@ impl AvlTree {
                 } else {
                     node.ids.push(id);
                     node.ids.sort_unstable();
+                    Self::update(&mut node);
                     (node, true)
                 }
             }
@@ -117,9 +129,9 @@ impl AvlTree {
         }
     }
 
-    /// Exact case-insensitive lookup; returns the smallest id for that title.
+    /// Exact accent-insensitive lookup; returns the smallest id for that title.
     pub fn get(&self, key: &str) -> Option<i32> {
-        let folded = key.to_lowercase();
+        let folded = fold_key(key);
         let mut node = self.root.as_deref();
         while let Some(n) = node {
             match folded.cmp(&n.key) {
@@ -131,9 +143,9 @@ impl AvlTree {
         None
     }
 
-    /// All ids stored under a case-insensitive title (empty if absent).
+    /// All ids stored under an accent-insensitive title (empty if absent).
     pub fn get_all(&self, key: &str) -> Vec<i32> {
-        let folded = key.to_lowercase();
+        let folded = fold_key(key);
         let mut node = self.root.as_deref();
         while let Some(n) = node {
             match folded.cmp(&n.key) {
@@ -147,7 +159,7 @@ impl AvlTree {
 
     /// Remove a title node. Returns every id that was stored under it.
     pub fn remove(&mut self, key: &str) -> Vec<i32> {
-        let folded = key.to_lowercase();
+        let folded = fold_key(key);
         let (new_root, removed) = Self::remove_node(self.root.take(), &folded);
         self.root = new_root;
         self.len -= removed.len();
@@ -180,7 +192,7 @@ impl AvlTree {
     /// Remove one book id from a title node, pruning the node if it becomes
     /// empty. Returns `true` if the id was present.
     pub fn remove_id(&mut self, title: &str, id: i32) -> bool {
-        let folded = title.to_lowercase();
+        let folded = fold_key(title);
         let (new_root, removed) = Self::remove_id_node(self.root.take(), &folded, id);
         self.root = new_root;
         if removed {
@@ -221,6 +233,7 @@ impl AvlTree {
                     (Self::remove_current_node(node), true)
                 } else {
                     node.ids.remove(pos);
+                    Self::update(&mut node);
                     (Some(node), true)
                 }
             }
@@ -257,10 +270,10 @@ impl AvlTree {
     }
 
     /// All `(original_title, id)` entries in `[lo, hi]`, in ascending
-    /// case-insensitive order. `limit` caps the number of entries returned.
+    /// accent-insensitive order. `limit` caps the number of entries returned.
     pub fn range(&self, lo: &str, hi: &str, limit: Option<usize>) -> Vec<(String, i32)> {
-        let lo = lo.to_lowercase();
-        let hi = hi.to_lowercase();
+        let lo = fold_key(lo);
+        let hi = fold_key(hi);
         let max = limit.unwrap_or(usize::MAX);
         let mut res = Vec::new();
         if lo > hi || max == 0 {
@@ -301,36 +314,51 @@ impl AvlTree {
         self.in_order_page(0, usize::MAX)
     }
 
-    /// Paginated in-order walk: skip `offset` entries, then return up to `limit`.
+    /// Rank-based paginated in-order walk: skip `offset` entries using subtree
+    /// `size`, then return up to `limit` without visiting skipped nodes.
     pub fn in_order_page(&self, offset: usize, limit: usize) -> Vec<(String, i32)> {
         let mut res = Vec::new();
-        if limit == 0 {
+        if limit == 0 || offset >= self.len {
             return res;
         }
-        let mut seen = 0usize;
-        let mut stack: Vec<&Node> = Vec::new();
-        let mut cur = self.root.as_deref();
-
-        loop {
-            while let Some(n) = cur {
-                stack.push(n);
-                cur = n.left.as_deref();
-            }
-            let Some(n) = stack.pop() else {
-                break;
-            };
-            for &id in &n.ids {
-                if seen >= offset {
-                    res.push((n.title.clone(), id));
-                    if res.len() >= limit {
-                        return res;
-                    }
-                }
-                seen += 1;
-            }
-            cur = n.right.as_deref();
-        }
+        let mut remaining = offset;
+        Self::collect_page(self.root.as_deref(), &mut remaining, limit, &mut res);
         res
+    }
+
+    /// Rank-based collection: subtree `size` lets us skip whole branches whose
+    /// entries all precede `offset` without ever visiting them.
+    fn collect_page(
+        node: Option<&Node>,
+        offset: &mut usize,
+        limit: usize,
+        out: &mut Vec<(String, i32)>,
+    ) {
+        let Some(n) = node else { return };
+        if out.len() >= limit {
+            return;
+        }
+        let left_size = Self::size_of(n.left.as_deref());
+        if *offset < left_size {
+            Self::collect_page(n.left.as_deref(), offset, limit, out);
+        } else {
+            *offset -= left_size;
+        }
+        if out.len() >= limit {
+            return;
+        }
+        if *offset < n.ids.len() {
+            for &id in &n.ids[*offset..] {
+                out.push((n.title.clone(), id));
+                if out.len() >= limit {
+                    return;
+                }
+            }
+            *offset = 0;
+        } else {
+            *offset -= n.ids.len();
+        }
+        Self::collect_page(n.right.as_deref(), offset, limit, out);
     }
 
     // ---- helpers -----------------------------------------------------------
@@ -339,10 +367,18 @@ impl AvlTree {
         node.map_or(0, |n| n.height)
     }
 
-    fn update_height(node: &mut Node) {
+    fn size_of(node: Option<&Node>) -> usize {
+        node.map_or(0, |n| n.size)
+    }
+
+    /// Refresh both `height` and `size` after a child or `ids` change.
+    fn update(node: &mut Node) {
         let l = Self::height_of(node.left.as_deref());
         let r = Self::height_of(node.right.as_deref());
         node.height = 1 + std::cmp::max(l, r);
+        node.size = node.ids.len()
+            + Self::size_of(node.left.as_deref())
+            + Self::size_of(node.right.as_deref());
     }
 
     /// `height(left) - height(right)`. Positive means left-heavy.
@@ -353,24 +389,24 @@ impl AvlTree {
     fn rotate_left(mut node: Box<Node>) -> Box<Node> {
         let mut pivot = node.right.take().unwrap();
         node.right = pivot.left.take();
-        Self::update_height(&mut node);
+        Self::update(&mut node);
         pivot.left = Some(node);
-        Self::update_height(&mut pivot);
+        Self::update(&mut pivot);
         pivot
     }
 
     fn rotate_right(mut node: Box<Node>) -> Box<Node> {
         let mut pivot = node.left.take().unwrap();
         node.left = pivot.right.take();
-        Self::update_height(&mut node);
+        Self::update(&mut node);
         pivot.right = Some(node);
-        Self::update_height(&mut pivot);
+        Self::update(&mut pivot);
         pivot
     }
 
     /// Restore the AVL invariant for a node whose children are already balanced.
     fn rebalance(mut node: Box<Node>) -> Box<Node> {
-        Self::update_height(&mut node);
+        Self::update(&mut node);
         let bf = Self::balance(&node);
         if (-1..=1).contains(&bf) {
             return node;
@@ -426,7 +462,7 @@ mod tests {
         }
         let keys: Vec<String> = t.in_order().into_iter().map(|(k, _)| k).collect();
         let mut sorted = ["Dune", "Alpha", "Zebra", " Neuromancer"].to_vec();
-        sorted.sort_by_key(|s| s.to_lowercase());
+        sorted.sort_by_key(|s| fold_key(s));
         assert_eq!(keys, sorted);
     }
 
@@ -481,7 +517,7 @@ mod tests {
         assert!(t.get("Gamma").is_none());
         let keys: Vec<String> = t.in_order().into_iter().map(|(k, _)| k).collect();
         let mut sorted = ["Beta", "Delta", "Epsilon"].to_vec();
-        sorted.sort_by_key(|s| s.to_lowercase());
+        sorted.sort_by_key(|s| fold_key(s));
         assert_eq!(keys, sorted, "deletion must preserve the BST invariant");
     }
 
@@ -639,7 +675,7 @@ mod tests {
             assert!(t.insert(*title, i as i32));
         }
         let mut expected: Vec<&str> = titles.to_vec();
-        expected.sort_by_key(|s| s.to_lowercase());
+        expected.sort_by_key(|s| fold_key(s));
         let got: Vec<String> = t.in_order().into_iter().map(|(k, _)| k).collect();
         assert_eq!(got, expected);
         assert_eq!(assert_avl_invariants(t.root.as_deref()), t.height());

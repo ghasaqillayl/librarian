@@ -4,8 +4,12 @@
 //! subcommand here is handled by the CLI instead.
 
 use clap::{Parser, Subcommand};
+use librarian::auth;
+use librarian::auth_db;
 use librarian::catalog::Catalog;
 use librarian::db;
+use librarian::demo;
+use librarian::enrich;
 use librarian::errors::{LibrarianError, Result as LibrarianResult};
 use librarian::normalise_isbn;
 use librarian::server;
@@ -80,6 +84,23 @@ pub enum Command {
     Stats,
     /// Print how to run the benchmark
     Bench,
+    /// Manage accounts (admin creation via zxcvbn-validated password)
+    Admin {
+        #[command(subcommand)]
+        action: AdminAction,
+    },
+    /// Backfill Open Library metadata (year, language, cover, subjects, genres)
+    Enrich {
+        /// Enriched CSV from scripts/extract_openlibrary.py
+        #[arg(long, value_name = "PATH")]
+        from_csv: String,
+    },
+    /// Seed demo circulation (patrons, copies, loans, holds, fines) and rebuild
+    /// the time-aware co-borrow graph from real loans
+    Circulation {
+        #[command(subcommand)]
+        action: CirculationAction,
+    },
     /// Generate or import books plus synthetic co-borrow edges
     Seed {
         /// Import books from a CSV with isbn,title,author columns
@@ -95,6 +116,34 @@ pub enum Command {
         #[arg(long)]
         edges: Option<usize>,
         /// Deterministic generator seed (also changes generated ISBNs)
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum AdminAction {
+    /// Create an approved admin account from the CLI
+    Create {
+        #[arg(long)]
+        email: String,
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        password: String,
+    },
+    /// List all admin and staff accounts
+    List,
+}
+
+#[derive(Subcommand)]
+pub enum CirculationAction {
+    /// Seed demo patrons, copies, loans, holds and fines, then rebuild the graph
+    Seed {
+        #[arg(long, default_value_t = 120)]
+        patrons: usize,
+        #[arg(long, default_value_t = 10_000)]
+        books: usize,
         #[arg(long, default_value_t = 42)]
         seed: u64,
     },
@@ -157,6 +206,31 @@ pub async fn try_run() -> bool {
                     report.total_edges,
                 ),
                 Err(e) => eprintln!("seeding: {e}"),
+            }
+        }
+        Command::Admin { action } => {
+            let pool = connection().await;
+            match action {
+                AdminAction::Create {
+                    email,
+                    name,
+                    password,
+                } => cmd_admin_create(&pool, &email, &name, &password).await,
+                AdminAction::List => cmd_admin_list(&pool).await,
+            }
+        }
+        Command::Enrich { from_csv } => {
+            let pool = connection().await;
+            cmd_enrich(&pool, &from_csv).await;
+        }
+        Command::Circulation { action } => {
+            let pool = connection().await;
+            match action {
+                CirculationAction::Seed {
+                    patrons,
+                    books,
+                    seed,
+                } => cmd_circulation_seed(&pool, patrons, books, seed).await,
             }
         }
         Command::Reset => reset_db(),
@@ -473,6 +547,112 @@ fn generate_seed_books(count: usize, seed: u64) -> Vec<(String, String, String)>
             (isbn, title, author)
         })
         .collect()
+}
+
+async fn cmd_admin_create(pool: &SqlitePool, email: &str, name: &str, password: &str) {
+    let email = email.trim().to_lowercase();
+    if email.len() < 3 || !email.contains('@') || !email.contains('.') {
+        eprintln!("valid email address is required");
+        process::exit(1);
+    }
+    match auth::validate_password(password, &email, name, 4) {
+        Ok(_) => {}
+        Err(weak) => {
+            eprintln!(
+                "weak password ({}): {:?} suggestions={:?}",
+                weak.reason, weak.strength.warning, weak.strength.suggestions
+            );
+            process::exit(1);
+        }
+    }
+    let hash = match auth::hash_password(password) {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("hashing password: {e}");
+            process::exit(1);
+        }
+    };
+    match auth_db::create_user(pool, &email, name, &hash, "admin", "approved").await {
+        Ok(user) => println!(
+            "created admin #{} <{}> ({})",
+            user.id, user.email, user.display_name
+        ),
+        Err(e) => {
+            eprintln!("creating admin: {e}");
+            process::exit(1);
+        }
+    }
+}
+
+async fn cmd_admin_list(pool: &SqlitePool) {
+    let (users, _) = auth_db::list_users(
+        pool,
+        &auth_db::UserFilter {
+            role: Some("admin".into()),
+            limit: 100,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap_or_default();
+    let (staff, _) = auth_db::list_users(
+        pool,
+        &auth_db::UserFilter {
+            role: Some("staff".into()),
+            limit: 100,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap_or_default();
+    for user in users.into_iter().chain(staff) {
+        println!(
+            "  {:3}  {:<8} {:<8} {} <{}>",
+            user.id, user.role, user.status, user.email, user.display_name
+        );
+    }
+}
+
+async fn cmd_enrich(pool: &SqlitePool, path: &str) {
+    let rows = match enrich::read_enriched_csv(path) {
+        Ok(rows) => rows,
+        Err(e) => {
+            eprintln!("reading {path}: {e}");
+            process::exit(1);
+        }
+    };
+    match enrich::apply_enrichment(pool, &rows).await {
+        Ok(report) => println!(
+            "enriched {} books ({} unmatched, {} subject links); run `refresh` in the admin page or restart the server",
+            report.matched, report.unmatched, report.subjects_written
+        ),
+        Err(e) => {
+            eprintln!("enriching: {e}");
+            process::exit(1);
+        }
+    }
+}
+
+async fn cmd_circulation_seed(pool: &SqlitePool, patrons: usize, books: usize, seed: u64) {
+    match demo::seed_demo_circulation(pool, patrons, books, seed).await {
+        Ok(report) => println!(
+            "seeded demo circulation: {} patrons, {} copies across {} books, {} loans ({} returned, {} active, {} overdue), {} fines, {} holds, {} co-borrow edges; restart the server or press Refresh catalogue",
+            report.patrons,
+            report.copies,
+            report.books_with_copies,
+            report.loans,
+            report.returned,
+            report.active,
+            report.overdue,
+            report.fines,
+            report.holds,
+            report.edges,
+        ),
+        Err(e) => {
+            eprintln!("seeding circulation: {e}");
+            process::exit(1);
+        }
+    }
 }
 
 fn status() {

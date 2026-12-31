@@ -1,26 +1,26 @@
-//! Axum handlers for the catalogue API.
-
-use std::sync::Arc;
+//! Axum handlers for the catalogue API plus mounted v2 sub-routers.
 
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use chrono::Utc;
 use serde_json::json;
 
+use super::admin_routes;
+use super::analytics_routes;
+use super::circulation_routes;
 use super::dto::{
     BookDto, BookListResponse, CatalogStatsDto, CoBorrowRequest, CreateBookRequest, EdgeDto,
     ListQuery, NeighborDto, PathQuery, PathResponse, RangeQuery, RecommendationDto,
     RecommendationQuery, SearchQuery, StatsResponse, UpdateBookRequest,
 };
 use super::error::AppError;
-use crate::appstate::AppState;
+use super::extractors::{RequireAdmin, RequireStaff, SharedState};
+use crate::appstate::{AppState, RecommendationKey};
 use crate::catalog::Catalog;
+use crate::catalogue_db::{self, CatalogueFilter};
 use crate::db;
-
-const CAPACITY: usize = 10_000;
-
-pub type SharedState = Arc<AppState>;
 
 pub fn router(state: SharedState) -> Router {
     Router::new()
@@ -28,21 +28,31 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/books", get(list_books).post(create_book))
         .route("/api/books/isbn/{isbn}", get(get_book_by_isbn))
         .route("/api/books/range", get(books_in_range))
-        .route(
-            "/api/books/{id}",
-            get(get_book).patch(update_book).delete(delete_book),
-        )
+        .route("/api/books/{id}", get(get_book).patch(update_book).delete(delete_book))
+        .route("/api/facets", get(facets))
         .route("/api/search", get(search))
         .route("/api/books/{id}/neighbors", get(neighbors))
         .route("/api/books/{id}/recommendations", get(recommendations))
         .route("/api/path", get(shortest_path))
         .route("/api/co-borrows", post(record_co_borrow))
         .route("/api/stats", get(stats))
+        .merge(admin_routes::router())
+        .merge(circulation_routes::router())
+        .merge(analytics_routes::router())
         .with_state(state)
 }
 
 async fn health() -> Json<serde_json::Value> {
     Json(json!({ "status": "ok" }))
+}
+
+async fn book_dto(state: &AppState, book: &crate::catalog::Book) -> BookDto {
+    let mut dto = BookDto::from(book);
+    if let Ok(Some(details)) = db::load_book_details(&state.pool, book.id).await {
+        dto.available_copies = details.available_copies;
+        dto.total_copies = details.total_copies;
+    }
+    dto
 }
 
 async fn list_books(
@@ -51,14 +61,40 @@ async fn list_books(
 ) -> Result<Json<BookListResponse>, AppError> {
     let offset = query.offset()?;
     let limit = query.limit()?;
-    match query.sort.as_deref() {
+    let sort = query.sort.as_deref();
+
+    // Filtered or ranked search goes through the inverted index + SQL filters.
+    if query.has_filters() || !matches!(sort, None | Some("id") | Some("title")) {
+        let filter = CatalogueFilter {
+            q: query.q,
+            author: query.author,
+            genre: query.genre,
+            subject: query.subject,
+            language: query.language,
+            year_from: query.year_from,
+            year_to: query.year_to,
+            available: query.available,
+            sort: query.sort,
+            dir: query.dir,
+            offset: offset as i64,
+            limit: limit as i64,
+        };
+        let (rows, total) = catalogue_db::query_books(&state.pool, &*state.catalog.read().await, &filter).await?;
+        return Ok(Json(BookListResponse {
+            items: rows.into_iter().map(BookDto::from).collect(),
+            total: total as usize,
+            offset,
+            limit,
+        }));
+    }
+
+    match sort {
         Some("title") => {
             let catalog = state.catalog.read().await;
-            let items = catalog
-                .list_by_title(offset as usize, limit)
-                .into_iter()
-                .map(BookDto::from)
-                .collect();
+            let mut items = Vec::with_capacity(limit);
+            for book in catalog.list_by_title(offset as usize, limit) {
+                items.push(book_dto(&state, book).await);
+            }
             Ok(Json(BookListResponse {
                 items,
                 total: catalog.book_count(),
@@ -66,17 +102,24 @@ async fn list_books(
                 limit,
             }))
         }
-        None | Some("id") => {
+        _ => {
             let rows = db::list_books_page(&state.pool, offset, limit as u32).await?;
+            let mut items = Vec::with_capacity(rows.len());
+            for row in rows {
+                if let Ok(Some(details)) = db::load_book_details(&state.pool, row.0).await {
+                    items.push(BookDto::from(details));
+                } else {
+                    items.push(BookDto::from(row));
+                }
+            }
             let total = db::total_books(&state.pool).await?;
             Ok(Json(BookListResponse {
-                items: rows.into_iter().map(BookDto::from).collect(),
+                items,
                 total: usize::try_from(total).unwrap_or(0),
                 offset,
                 limit,
             }))
         }
-        Some(other) => Err(AppError::invalid(format!("unknown sort '{other}'"))),
     }
 }
 
@@ -86,7 +129,7 @@ async fn get_book(
 ) -> Result<Json<BookDto>, AppError> {
     let catalog = state.catalog.read().await;
     let book = catalog.book(id).ok_or(AppError::BookNotFound(id))?;
-    Ok(Json(BookDto::from(book)))
+    Ok(Json(book_dto(&state, book).await))
 }
 
 async fn get_book_by_isbn(
@@ -97,7 +140,11 @@ async fn get_book_by_isbn(
     let book = catalog
         .find_by_isbn(&isbn)
         .ok_or_else(|| AppError::IsbnNotFound(isbn.clone()))?;
-    Ok(Json(BookDto::from(book)))
+    Ok(Json(book_dto(&state, book).await))
+}
+
+async fn facets(State(state): State<SharedState>) -> Result<Json<catalogue_db::Facets>, AppError> {
+    Ok(Json(catalogue_db::facets(&state.pool, &*state.catalog.read().await).await?))
 }
 
 async fn books_in_range(
@@ -117,19 +164,45 @@ async fn books_in_range(
 async fn search(
     State(state): State<SharedState>,
     Query(query): Query<SearchQuery>,
-) -> Result<Json<Vec<BookDto>>, AppError> {
+) -> Result<Json<serde_json::Value>, AppError> {
     let limit = query.limit()?;
     let q = query.q.trim();
     if q.is_empty() {
         return Err(AppError::invalid("query must not be empty"));
     }
     let catalog = state.catalog.read().await;
-    let items = catalog
+    if query.field.as_deref() == Some("author") {
+        return Ok(Json(json!(catalog.author_autocomplete(q, limit))));
+    }
+    if query.field.as_deref() == Some("patron") {
+        let trie = state.patron_trie.read().await;
+        let labels: Vec<String> = trie
+            .prefixes(q, limit)
+            .into_iter()
+            .map(|(_, label)| label)
+            .collect();
+        return Ok(Json(json!(labels)));
+    }
+    if query.mode.as_deref() == Some("full") {
+        let mut items: Vec<BookDto> = catalog
+            .full_text_search(q, limit)
+            .into_iter()
+            .map(|(book, _)| BookDto::from(book))
+            .collect();
+        if let Some(genre) = query.genre.as_deref() {
+            items.retain(|b| b.genres.iter().any(|g| g.eq_ignore_ascii_case(genre)));
+        }
+        if let Some(lang) = query.language.as_deref() {
+            items.retain(|b| b.language.as_deref() == Some(lang));
+        }
+        return Ok(Json(json!(items)));
+    }
+    let items: Vec<BookDto> = catalog
         .autocomplete(q, limit)
         .into_iter()
         .map(BookDto::from)
         .collect();
-    Ok(Json(items))
+    Ok(Json(json!(items)))
 }
 
 async fn neighbors(
@@ -140,12 +213,20 @@ async fn neighbors(
     if catalog.book(id).is_none() {
         return Err(AppError::BookNotFound(id));
     }
+    let now = Utc::now();
+    let half_life = state.half_life_days;
     let items = catalog
-        .neighbors(id)
+        .neighbors_detailed(id)
         .into_iter()
-        .map(|(book, weight)| NeighborDto {
-            book: BookDto::from(book),
-            weight,
+        .map(|(book, edge)| {
+            let elapsed = (now - catalog.snapshot_at()).num_seconds().max(0) as f64 / 86_400.0;
+            let score = edge.score * 0.5_f64.powf(elapsed / half_life.max(1.0));
+            NeighborDto {
+                book: BookDto::from(book),
+                weight: edge.weight,
+                score,
+                last_coborrow_at: edge.last_coborrow_at.map(|dt| dt.to_rfc3339()),
+            }
         })
         .collect();
     Ok(Json(items))
@@ -158,18 +239,33 @@ async fn recommendations(
 ) -> Result<Json<Vec<RecommendationDto>>, AppError> {
     let depth = query.depth()?;
     let limit = query.limit()?;
+    let half_life = query.half_life_days()?;
+    let key: RecommendationKey = (
+        id,
+        depth,
+        limit,
+        (half_life * 10.0).round() as i32,
+        state.refresh_version.load(std::sync::atomic::Ordering::SeqCst),
+    );
+    if let Some(cached) = state.recommendation_cache.lock().await.get(&key).cloned() {
+        return Ok(Json(cached));
+    }
     let catalog = state.catalog.read().await;
     if catalog.book(id).is_none() {
         return Err(AppError::BookNotFound(id));
     }
-    let items = catalog
-        .recommend(id, depth, limit)
+    let items: Vec<RecommendationDto> = catalog
+        .recommend_at(id, depth, limit, half_life, Utc::now())
         .into_iter()
-        .map(|(book, distance)| RecommendationDto {
-            book: BookDto::from(book),
-            distance,
+        .map(|info| RecommendationDto {
+            book: BookDto::from(info.book),
+            distance: info.distance,
+            score: info.score,
+            last_coborrow_at: info.last_coborrow_at.map(|dt| dt.to_rfc3339()),
         })
         .collect();
+    drop(catalog);
+    state.recommendation_cache.lock().await.put(key, items.clone());
     Ok(Json(items))
 }
 
@@ -187,6 +283,7 @@ async fn shortest_path(
 }
 
 async fn create_book(
+    RequireStaff(_): RequireStaff,
     State(state): State<SharedState>,
     Json(request): Json<CreateBookRequest>,
 ) -> Result<(StatusCode, Json<BookDto>), AppError> {
@@ -198,10 +295,16 @@ async fn create_book(
     }
 
     let id = db::insert_book(&state.pool, &isbn, &title, &author).await?;
-    if let Err(err) = state.catalog.write().await.add_book(id, &isbn, &title, &author) {
+    if let Err(err) = state
+        .catalog
+        .write()
+        .await
+        .add_book(id, &isbn, &title, &author)
+    {
         let _ = db::delete_book(&state.pool, id).await;
         return Err(err.into());
     }
+    state.clear_recommendation_cache().await;
 
     Ok((
         StatusCode::CREATED,
@@ -210,11 +313,21 @@ async fn create_book(
             isbn,
             title,
             author,
+            publish_year: None,
+            language: None,
+            publisher: None,
+            cover_id: None,
+            genres: Vec::new(),
+            subjects: Vec::new(),
+            available_copies: 0,
+            total_copies: 0,
+            popularity: 0,
         }),
     ))
 }
 
 async fn update_book(
+    RequireStaff(_): RequireStaff,
     State(state): State<SharedState>,
     AxumPath(id): AxumPath<i32>,
     Json(request): Json<UpdateBookRequest>,
@@ -229,18 +342,33 @@ async fn update_book(
     if !db::update_book(&state.pool, id, &isbn, &title, &author).await? {
         return Err(AppError::BookNotFound(id));
     }
-    let fresh = db::load(&state.pool, CAPACITY).await?;
-    *state.catalog.write().await = fresh;
+    // Targeted in-memory update: no 100k-row reload.
+    state
+        .catalog
+        .write()
+        .await
+        .update_book(id, &isbn, &title, &author)?;
+    state.clear_recommendation_cache().await;
 
     Ok(Json(BookDto {
         id,
         isbn,
         title,
         author,
+        publish_year: existing.publish_year,
+        language: existing.language,
+        publisher: existing.publisher,
+        cover_id: existing.cover_id,
+        genres: existing.genres,
+        subjects: existing.subjects,
+        available_copies: 0,
+        total_copies: 0,
+        popularity: existing.popularity,
     }))
 }
 
 async fn delete_book(
+    RequireStaff(_): RequireStaff,
     State(state): State<SharedState>,
     AxumPath(id): AxumPath<i32>,
 ) -> Result<StatusCode, AppError> {
@@ -248,12 +376,19 @@ async fn delete_book(
     if !db::delete_book(&state.pool, id).await? {
         return Err(AppError::BookNotFound(id));
     }
-    let fresh = db::load(&state.pool, CAPACITY).await?;
-    *state.catalog.write().await = fresh;
+    // Targeted removal of indexes and graph edges.
+    let result = state.catalog.write().await.remove_book(id);
+    if let Err(err) = result {
+        tracing::warn!("catalog removal after DB delete failed: {err}");
+        let fresh = db::load(&state.pool, 10_000).await?;
+        *state.catalog.write().await = fresh;
+    }
+    state.clear_recommendation_cache().await;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn record_co_borrow(
+    RequireAdmin(_): RequireAdmin,
     State(state): State<SharedState>,
     Json(request): Json<CoBorrowRequest>,
 ) -> Result<Json<EdgeDto>, AppError> {
@@ -271,37 +406,37 @@ async fn record_co_borrow(
         }
     }
 
-    db::save_checkout(&state.pool, request.a, request.b).await?;
+    let now = Utc::now();
+    let (a, b) = (request.a.min(request.b), request.a.max(request.b));
+    let (weight, score) = db::record_coborrow(&state.pool, a, b, now, state.half_life_days).await?;
     state
         .catalog
         .write()
         .await
-        .record_checkout(request.a, request.b)?;
-
-    let (a, b) = (request.a.min(request.b), request.a.max(request.b));
-    let weight = {
-        let catalog = state.catalog.read().await;
-        catalog
-            .neighbors(a)
-            .into_iter()
-            .find(|(book, _)| book.id == b)
-            .map(|(_, weight)| weight)
-            .unwrap_or(1)
-    };
-    Ok(Json(EdgeDto { a, b, weight }))
+        .record_checkout_timed(a, b, weight, score, Some(now))?;
+    state.clear_recommendation_cache().await;
+    Ok(Json(EdgeDto {
+        a,
+        b,
+        weight,
+        score,
+        last_coborrow_at: Some(now.to_rfc3339()),
+    }))
 }
 
 async fn stats(State(state): State<SharedState>) -> Result<Json<StatsResponse>, AppError> {
     let (db_books, db_edges) = db::counts(&state.pool).await?;
-    let catalog_stats = state.catalog.read().await.stats();
+    let catalog = state.catalog.read().await;
+    let mut dto = CatalogStatsDto::from(catalog.stats());
+    dto.recommendation_cache_len = state.recommendation_cache.lock().await.len();
     Ok(Json(StatsResponse {
         db_books,
         db_edges,
-        catalog: CatalogStatsDto::from(catalog_stats),
+        catalog: dto,
     }))
 }
 
 /// Load the catalogue snapshot used at startup and by tests.
 pub async fn load_catalog(pool: &sqlx::SqlitePool) -> Result<Catalog, AppError> {
-    Ok(db::load(pool, CAPACITY).await?)
+    Ok(db::load(pool, 10_000).await?)
 }

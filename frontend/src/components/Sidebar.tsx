@@ -1,15 +1,50 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
-import { errorMessage, searchBooks, type Book } from '../api';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { errorMessage, getCacheStatus, refreshCache, searchBooks, type Book, type CacheStatus } from '../api';
+import { useAuth } from '../context/AuthContext';
 
-const links = [
-  { to: '/', label: 'Catalogue', end: true },
-  { to: '/range', label: 'Range browse' },
-  { to: '/add', label: 'Add book' },
-  { to: '/stats', label: 'Stats' },
-];
+interface NavItem {
+  to: string;
+  label: string;
+  end?: boolean;
+}
 
 export default function Sidebar() {
+  const { user, isStaff, isAdmin, logout } = useAuth();
+  const navigate = useNavigate();
+  const [cache, setCache] = useState<CacheStatus | null>(null);
+
+  async function loadCache() {
+    try {
+      setCache(await getCacheStatus());
+    } catch {
+      setCache(null);
+    }
+  }
+
+  useEffect(() => {
+    void loadCache();
+  }, []);
+
+  async function handleLogout() {
+    await logout();
+    void navigate('/login');
+  }
+
+  const publicLinks: NavItem[] = [
+    { to: '/', label: 'Catalogue', end: true },
+    { to: '/range', label: 'Range browse' },
+  ];
+  const staffLinks: NavItem[] = [
+    { to: '/copies', label: 'Copies inventory' },
+    { to: '/circulation', label: 'Circulation desk' },
+    { to: '/analytics', label: 'Analytics' },
+    { to: '/admin', label: 'Admin' },
+    { to: '/add', label: 'Add book' },
+  ];
+  const patronLinks: NavItem[] = [{ to: '/my-library', label: 'My Library' }];
+  const systemLinks: NavItem[] = [{ to: '/stats', label: 'System stats' }];
+
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -20,18 +55,75 @@ export default function Sidebar() {
       <SidebarSearch />
 
       <nav className="nav">
-        {links.map((link) => (
-          <NavLink
-            key={link.to}
-            to={link.to}
-            end={link.end}
-            className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
-          >
-            {link.label}
-          </NavLink>
+        {publicLinks.map((link) => (
+          <NavItemLink key={link.to} item={link} />
+        ))}
+        {isStaff && staffLinks.map((link) => <NavItemLink key={link.to} item={link} />)}
+        {user?.role === 'patron' && patronLinks.map((link) => <NavItemLink key={link.to} item={link} />)}
+        {systemLinks.map((link) => (
+          <NavItemLink key={link.to} item={link} />
         ))}
       </nav>
+
+      <div className="cache-pill">
+        {cache ? (
+          <>
+            <span className={cache.stale ? 'dot stale' : 'dot'} />
+            <span className="small">
+              Cache v{cache.version} · {cache.stale ? 'stale' : 'fresh'}
+            </span>
+            {isStaff && (
+              <button
+                type="button"
+                className="link-button small"
+                onClick={() => void refreshCache().then(setCache).catch(() => loadCache())}
+              >
+                Refresh
+              </button>
+            )}
+          </>
+        ) : (
+          <span className="small">Cache status unavailable</span>
+        )}
+      </div>
+
+      <div className="sidebar-user">
+        {user ? (
+          <>
+            <span className="user-name">{user.display_name}</span>
+            <span className="user-role small">
+              {user.role}
+              {user.card_number ? ` · ${user.card_number}` : ''}
+            </span>
+            <button type="button" className="button small" onClick={() => void handleLogout()}>
+              Log out
+            </button>
+          </>
+        ) : (
+          <>
+            <Link to="/login" className="nav-link">
+              Login
+            </Link>
+            <Link to="/signup" className="nav-link">
+              Sign up
+            </Link>
+          </>
+        )}
+        {isAdmin ? <span className="user-role small">admin tools enabled</span> : null}
+      </div>
     </aside>
+  );
+}
+
+function NavItemLink({ item }: { item: NavItem }) {
+  return (
+    <NavLink
+      to={item.to}
+      end={item.end}
+      className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
+    >
+      {item.label}
+    </NavLink>
   );
 }
 
@@ -77,7 +169,7 @@ function SidebarSearch() {
   }, [query]);
 
   function goToBook(book: Book) {
-    navigate(`/books/${book.id}`);
+    void navigate(`/books/${book.id}`);
     setQuery('');
     setResults([]);
   }

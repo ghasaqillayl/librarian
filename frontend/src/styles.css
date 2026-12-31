@@ -479,3 +479,278 @@ input:focus {
     flex-direction: column;
   }
 }
+
+/* ---- v2 additions ---- */
+.small {
+  font-size: 0.8rem;
+}
+
+.tabs {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.chip {
+  font-size: 0.78rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  background: #f3f4f6;
+  color: #374151;
+}
+
+.badge.status-approved {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.badge.status-pending {
+  background: #fef9c3;
+  color: #854d0e;
+}
+
+.badge.status-suspended,
+.badge.status-rejected {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.cover-thumb {
+  width: 40px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: 4px;
+  display: grid;
+  place-items: center;
+  background: #f3f4f6;
+  font-size: 1.1rem;
+}
+
+.cover-placeholder {
+  border: 1px solid var(--border);
+}
+
+.cover-large {
+  width: 96px;
+  height: 138px;
+  object-fit: cover;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  background: #f3f4f6;
+  font-size: 2rem;
+  border: 1px solid var(--border);
+}
+
+.book-heading {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+}
+
+.title-cell {
+  white-space: normal;
+  min-width: 220px;
+}
+
+.checkbox-label {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 500;
+  align-self: flex-end;
+  padding-bottom: 0.45rem;
+}
+
+.checkbox-label input {
+  width: auto;
+}
+
+label.grow {
+  flex: 2 1 260px;
+}
+
+label.tiny {
+  flex: 0 1 100px;
+}
+
+select {
+  padding: 0.5rem 0.5rem;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  font-family: inherit;
+  background: #fff;
+  color: inherit;
+}
+
+.link-button {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.link-button:hover {
+  text-decoration: underline;
+}
+
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.panel-head h2 {
+  margin: 0;
+}
+
+.picker {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0 0.6rem;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.strength {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.strength-bar {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+
+.strength-fill {
+  height: 6px;
+  border-radius: 3px;
+  background: #e5e7eb;
+}
+
+.strength-fill.score-0 { background: #dc2626; }
+.strength-fill.score-1 { background: #ea580c; }
+.strength-fill.score-2 { background: #ca8a04; }
+.strength-fill.score-3 { background: #16a34a; }
+.strength-fill.score-4 { background: #15803d; }
+
+.bars {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.bars li {
+  display: grid;
+  grid-template-columns: minmax(90px, 160px) 1fr 44px;
+  gap: 0.5rem;
+  align-items: center;
+  font-size: 0.85rem;
+}
+
+.bar-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar-track {
+  height: 8px;
+  background: #f3f4f6;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 4px;
+}
+
+.bar-count {
+  text-align: right;
+  color: var(--muted);
+}
+
+.chart-wrap {
+  overflow-x: auto;
+}
+
+.chart {
+  width: 100%;
+  min-width: 480px;
+  height: auto;
+}
+
+.cache-pill {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  color: #9ca3af;
+}
+
+.cache-pill .link-button {
+  color: #93c5fd;
+}
+
+.dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: #22c55e;
+  display: inline-block;
+}
+
+.dot.stale {
+  background: #f59e0b;
+}
+
+.sidebar-user {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  padding-top: 0.9rem;
+}
+
+.user-name {
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: #fff;
+}
+
+.user-role {
+  color: #9ca3af;
+}
+
+.sidebar .button {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #fff;
+  padding: 0.3rem 0.6rem;
+}
+
+.sidebar .button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+}

@@ -5,6 +5,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
+use crate::auth::{PasswordStrength, WeakPassword};
+use crate::circulation::CirculationError;
 use crate::errors::LibrarianError;
 
 #[derive(Debug)]
@@ -16,6 +18,23 @@ pub enum AppError {
     DuplicateId(i32),
     SelfLoop(i32),
     NoPath,
+    Unauthorized,
+    InvalidCredentials,
+    Forbidden(&'static str),
+    AccountPending,
+    AccountRejected,
+    AccountSuspended,
+    Invalid2fa,
+    TwoFaExpired,
+    TwoFaCooldown,
+    EmailTaken,
+    UserNotFound(i32),
+    WeakPassword {
+        reason: String,
+        strength: PasswordStrength,
+    },
+    RateLimited,
+    Circulation(CirculationError),
     Internal(String),
 }
 
@@ -32,15 +51,42 @@ impl AppError {
             Self::DuplicateId(_) => "duplicate_id",
             Self::SelfLoop(_) => "self_loop",
             Self::NoPath => "no_path",
+            Self::Unauthorized => "unauthorized",
+            Self::InvalidCredentials => "invalid_credentials",
+            Self::Forbidden(_) => "forbidden",
+            Self::AccountPending => "account_pending",
+            Self::AccountRejected => "account_rejected",
+            Self::AccountSuspended => "account_suspended",
+            Self::Invalid2fa => "invalid_2fa",
+            Self::TwoFaExpired => "2fa_expired",
+            Self::TwoFaCooldown => "2fa_cooldown",
+            Self::EmailTaken => "email_taken",
+            Self::UserNotFound(_) => "user_not_found",
+            Self::WeakPassword { .. } => "weak_password",
+            Self::RateLimited => "rate_limited",
+            Self::Circulation(CirculationError::NotFound(..)) => "not_found",
+            Self::Circulation(CirculationError::Conflict(_)) => "conflict",
+            Self::Circulation(CirculationError::Invalid(_)) => "invalid_input",
             Self::Internal(_) => "internal_error",
         }
     }
 
     fn status(&self) -> StatusCode {
         match self {
-            Self::BookNotFound(_) | Self::IsbnNotFound(_) | Self::NoPath => StatusCode::NOT_FOUND,
-            Self::InvalidInput(_) | Self::SelfLoop(_) => StatusCode::BAD_REQUEST,
-            Self::DuplicateIsbn(_) | Self::DuplicateId(_) => StatusCode::CONFLICT,
+            Self::BookNotFound(_) | Self::IsbnNotFound(_) | Self::NoPath
+            | Self::UserNotFound(_) | Self::Circulation(CirculationError::NotFound(..)) => {
+                StatusCode::NOT_FOUND
+            }
+            Self::InvalidInput(_) | Self::SelfLoop(_) | Self::Invalid2fa | Self::TwoFaExpired
+            | Self::WeakPassword { .. } | Self::Circulation(CirculationError::Invalid(_)) => {
+                StatusCode::BAD_REQUEST
+            }
+            Self::DuplicateIsbn(_) | Self::DuplicateId(_) | Self::EmailTaken
+            | Self::Circulation(CirculationError::Conflict(_)) => StatusCode::CONFLICT,
+            Self::Unauthorized | Self::InvalidCredentials => StatusCode::UNAUTHORIZED,
+            Self::Forbidden(_) | Self::AccountPending | Self::AccountRejected
+            | Self::AccountSuspended => StatusCode::FORBIDDEN,
+            Self::TwoFaCooldown | Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -60,11 +106,28 @@ impl From<LibrarianError> for AppError {
             LibrarianError::Database(message) => {
                 if message.contains("UNIQUE constraint failed: books.isbn") {
                     Self::DuplicateIsbn(message)
+                } else if message == "email_taken" {
+                    Self::EmailTaken
                 } else {
                     Self::Internal(message)
                 }
             }
         }
+    }
+}
+
+impl From<WeakPassword> for AppError {
+    fn from(err: WeakPassword) -> Self {
+        Self::WeakPassword {
+            reason: err.reason,
+            strength: err.strength,
+        }
+    }
+}
+
+impl From<CirculationError> for AppError {
+    fn from(err: CirculationError) -> Self {
+        Self::Circulation(err)
     }
 }
 
@@ -80,8 +143,25 @@ impl IntoResponse for AppError {
             Self::DuplicateId(id) => format!("duplicate book id {id}"),
             Self::SelfLoop(id) => format!("self-loop on book {id} is not allowed"),
             Self::NoPath => "no path between the two books".to_string(),
+            Self::Unauthorized => "authentication required".to_string(),
+            Self::InvalidCredentials => "invalid email or password".to_string(),
+            Self::Forbidden(msg) => format!("forbidden: {msg}"),
+            Self::AccountPending => "account is awaiting admin/staff approval".to_string(),
+            Self::AccountRejected => "account was rejected".to_string(),
+            Self::AccountSuspended => "account is suspended".to_string(),
+            Self::Invalid2fa => "invalid 2FA code".to_string(),
+            Self::TwoFaExpired => "2FA code expired; request a new one".to_string(),
+            Self::TwoFaCooldown => "please wait before requesting another code".to_string(),
+            Self::EmailTaken => "email is already registered".to_string(),
+            Self::UserNotFound(id) => format!("user {id} not found"),
+            Self::WeakPassword { reason, .. } => reason.clone(),
+            Self::RateLimited => "too many requests; try again later".to_string(),
+            Self::Circulation(err) => err.to_string(),
         };
-        let body = Json(json!({ "error": { "code": code, "message": message } }));
-        (status, body).into_response()
+        let mut body = json!({ "error": { "code": code, "message": message } });
+        if let Self::WeakPassword { strength, .. } = &self {
+            body["error"]["details"] = serde_json::to_value(strength).unwrap_or_default();
+        }
+        (status, Json(body)).into_response()
     }
 }

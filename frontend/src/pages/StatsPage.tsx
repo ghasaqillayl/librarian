@@ -55,6 +55,8 @@ export default function StatsPage() {
               label="Hash load factor"
               value={stats.catalog.hash_load_factor.toFixed(4)}
             />
+            <StatCard label="Inverted-index books" value={stats.catalog.inverted_terms} />
+            <StatCard label="Recommendation cache" value={stats.catalog.recommendation_cache_len} />
           </div>
         </>
       )}

@@ -1,26 +1,67 @@
-//! Wiring layer: connects the four hand-written structures into one catalogue.
+//! Wiring layer: connects the hand-written structures into one catalogue.
 //!
 //! The indexes and the book map are private; callers go through the facade so
 //! validation, ISBN normalisation and id resolution happen in one place.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+use chrono::{DateTime, Utc};
 
 use crate::errors::{LibrarianError, Result};
+use crate::fold_key;
 use crate::normalise_isbn;
 use crate::structs::avl::AvlTree;
-use crate::structs::graph::CoBorrowGraph;
+use crate::structs::graph::{CoBorrowGraph, DEFAULT_HALF_LIFE_DAYS, Edge};
 use crate::structs::hash_index::HashIndex;
+use crate::structs::inverted_index::{FIELD_AUTHOR, FIELD_SUBJECT, FIELD_TITLE, InvertedIndex};
 use crate::structs::trie::Trie;
 
 pub type BookId = i32;
 
-/// Minimal book record.
+/// Optional enriched metadata loaded from `books` + `book_subjects`/`book_genres`.
+#[derive(Debug, Clone, Default)]
+pub struct BookMeta {
+    pub publish_year: Option<i32>,
+    pub language: Option<String>,
+    pub publisher: Option<String>,
+    pub cover_id: Option<i64>,
+    pub subjects: Vec<String>,
+    pub genres: Vec<String>,
+    pub popularity: u32,
+}
+
+/// Book record held in the in-memory catalogue.
 #[derive(Debug, Clone)]
 pub struct Book {
     pub id: i32,
     pub isbn: String,
     pub author: String,
     pub title: String,
+    pub publish_year: Option<i32>,
+    pub language: Option<String>,
+    pub publisher: Option<String>,
+    pub cover_id: Option<i64>,
+    pub subjects: Vec<String>,
+    pub genres: Vec<String>,
+    pub popularity: u32,
+}
+
+impl Book {
+    pub fn new(id: i32, isbn: String, title: String, author: String, meta: BookMeta) -> Self {
+        Self {
+            id,
+            isbn,
+            title,
+            author,
+            publish_year: meta.publish_year,
+            language: meta.language,
+            publisher: meta.publisher,
+            cover_id: meta.cover_id,
+            subjects: meta.subjects,
+            genres: meta.genres,
+            popularity: meta.popularity,
+        }
+    }
 }
 
 /// Snapshot of in-memory structure sizes for `/api/stats` and the CLI.
@@ -34,15 +75,31 @@ pub struct CatalogStats {
     pub graph_nodes: usize,
     pub graph_edges: usize,
     pub hash_load_factor: f64,
+    pub inverted_terms: usize,
 }
 
-/// All four indexes over the same set of books.
+/// Detailed recommendation carrying decayed score and recency timestamp.
+#[derive(Debug, Clone)]
+pub struct RecommendationInfo<'a> {
+    pub book: &'a Book,
+    pub distance: f64,
+    pub score: f64,
+    pub last_coborrow_at: Option<DateTime<Utc>>,
+}
+
+/// All indexes over the same set of books.
 pub struct Catalog {
     by_title: AvlTree,
     by_isbn: HashIndex,
     titles: Trie,
+    authors: Trie,
+    inverted: InvertedIndex,
     graph: CoBorrowGraph,
     books: HashMap<BookId, Book>,
+    /// Per-author `(book_count, popularity_sum)` keyed by folded author name so
+    /// index/unindex stay O(1) instead of scanning every book.
+    author_stats: HashMap<String, (usize, u32)>,
+    snapshot_at: DateTime<Utc>,
 }
 
 impl Catalog {
@@ -52,8 +109,12 @@ impl Catalog {
             by_title: AvlTree::new(),
             by_isbn: HashIndex::with_capacity(max_books.max(16)),
             titles: Trie::new(),
+            authors: Trie::new(),
+            inverted: InvertedIndex::new(),
             graph: CoBorrowGraph::new(),
             books: HashMap::new(),
+            author_stats: HashMap::new(),
+            snapshot_at: Utc::now(),
         }
     }
 
@@ -74,34 +135,82 @@ impl Catalog {
         Ok(catalog)
     }
 
-    /// Add a book under the DB-generated `id` to all four structures.
+    /// Add a book under the DB-generated `id` to all structures.
     pub fn add_book(&mut self, id: BookId, isbn: &str, title: &str, author: &str) -> Result<()> {
+        self.add_book_enriched(id, isbn, title, author, BookMeta::default())
+    }
+
+    /// Add a book with full metadata.
+    pub fn add_book_enriched(
+        &mut self,
+        id: BookId,
+        isbn: &str,
+        title: &str,
+        author: &str,
+        meta: BookMeta,
+    ) -> Result<()> {
         usize::try_from(id).map_err(|_| LibrarianError::InvalidId(id))?;
         if self.books.contains_key(&id) {
             return Err(LibrarianError::DuplicateId(id));
         }
-
         let isbn = normalise_isbn(isbn);
         if self.by_isbn.get(&isbn).is_some() {
             return Err(LibrarianError::DuplicateIsbn(isbn));
         }
-
-        // All fallible checks are done before any structure is mutated.
         self.graph.ensure_node(id)?;
 
-        self.books.insert(
-            id,
-            Book {
-                id,
-                isbn: isbn.clone(),
-                author: author.to_string(),
-                title: title.to_string(),
-            },
-        );
-        self.by_isbn.insert(&isbn, id);
-        self.by_title.insert(title.to_string(), id);
-        self.titles.insert(id, title);
+        let book = Book::new(id, isbn.clone(), title.to_string(), author.to_string(), meta);
+        self.index_book(&book);
+        self.books.insert(id, book);
         Ok(())
+    }
+
+    fn index_book(&mut self, book: &Book) {
+        self.by_isbn.insert(&book.isbn, book.id);
+        self.by_title.insert(book.title.clone(), book.id);
+        self.titles
+            .insert_with_popularity(book.id, &book.title, book.popularity);
+
+        let key = fold_key(&book.author);
+        let entry = self.author_stats.entry(key).or_insert((0, 0));
+        entry.0 += 1;
+        entry.1 = entry.1.saturating_add(book.popularity);
+        let author_popularity = entry.1;
+        self.authors
+            .insert_with_popularity(0, &book.author, author_popularity);
+
+        let mut terms = Vec::with_capacity(book.subjects.len() + 2);
+        terms.push((book.title.clone(), FIELD_TITLE));
+        terms.push((book.author.clone(), FIELD_AUTHOR));
+        terms.push((book.isbn.clone(), FIELD_TITLE));
+        for subject in &book.subjects {
+            terms.push((subject.clone(), FIELD_SUBJECT));
+        }
+        self.inverted.insert(book.id, &terms);
+    }
+
+    fn unindex_book(&mut self, book: &Book) {
+        self.by_isbn.remove(&book.isbn);
+        self.by_title.remove_id(&book.title, book.id);
+        self.titles.remove(book.id, &book.title);
+        self.inverted.remove(book.id);
+        let key = fold_key(&book.author);
+        let remove_author = if let Some(entry) = self.author_stats.get_mut(&key) {
+            entry.0 = entry.0.saturating_sub(1);
+            entry.1 = entry.1.saturating_sub(book.popularity);
+            if entry.0 == 0 {
+                true
+            } else {
+                self.authors.set_popularity(0, &book.author, entry.1);
+                false
+            }
+        } else {
+            false
+        };
+        if remove_author {
+            self.author_stats.remove(&key);
+            self.authors.remove(0, &book.author);
+        }
     }
 
     /// Remove a book from every index and delete its graph node/edges.
@@ -110,11 +219,67 @@ impl Catalog {
             .books
             .remove(&id)
             .ok_or(LibrarianError::BookNotFound(id))?;
-        self.by_isbn.remove(&book.isbn);
-        self.by_title.remove_id(&book.title, id);
-        self.titles.remove(id, &book.title);
+        self.unindex_book(&book);
         self.graph.remove_node(id);
         Ok(())
+    }
+
+    /// Targeted in-memory update after `PATCH /api/books/{id}`, preserving the
+    /// graph, popularity and metadata without a full reload from SQLite.
+    pub fn update_book(
+        &mut self,
+        id: BookId,
+        isbn: &str,
+        title: &str,
+        author: &str,
+    ) -> Result<()> {
+        let isbn = normalise_isbn(isbn);
+        let mut book = self
+            .books
+            .remove(&id)
+            .ok_or(LibrarianError::BookNotFound(id))?;
+        if self.by_isbn.get(&isbn).is_some_and(|other| other != id) {
+            self.books.insert(id, book);
+            return Err(LibrarianError::DuplicateIsbn(isbn));
+        }
+        self.unindex_book(&book);
+        book.isbn = isbn;
+        book.title = title.to_string();
+        book.author = author.to_string();
+        self.index_book(&book);
+        self.books.insert(id, book);
+        Ok(())
+    }
+
+    /// Increment a book's popularity (used on real checkouts).
+    pub fn bump_popularity(&mut self, id: BookId) -> bool {
+        let Some(book) = self.books.get_mut(&id) else {
+            return false;
+        };
+        book.popularity = book.popularity.saturating_add(1);
+        let popularity = book.popularity;
+        let title = book.title.clone();
+        let author = book.author.clone();
+        self.titles
+            .set_popularity(id, &title, popularity);
+        let key = fold_key(&author);
+        let author_popularity = if let Some(entry) = self.author_stats.get_mut(&key) {
+            entry.1 = entry.1.saturating_add(1);
+            entry.1
+        } else {
+            0
+        };
+        self.authors
+            .set_popularity(0, &author, author_popularity);
+        true
+    }
+
+    pub fn snapshot_at(&self) -> DateTime<Utc> {
+        self.snapshot_at
+    }
+
+    pub fn set_snapshot_at(&mut self, at: DateTime<Utc>) {
+        self.snapshot_at = at;
     }
 
     /// O(1) average lookup through the hand-written hash index.
@@ -123,8 +288,7 @@ impl Catalog {
         self.by_isbn.get(&isbn).and_then(|id| self.book(id))
     }
 
-    /// O(log n) case-insensitive exact lookup through the AVL tree. Returns all
-    /// books sharing a title.
+    /// O(log n) accent-insensitive exact lookup through the AVL tree.
     pub fn find_by_title(&self, title: &str) -> Vec<&Book> {
         self.by_title
             .get_all(title)
@@ -133,13 +297,46 @@ impl Catalog {
             .collect()
     }
 
-    /// Prefix autocomplete through the trie; each result carries its book id.
+    /// Popularity-ranked prefix autocomplete through the title trie.
     pub fn autocomplete(&self, prefix: &str, limit: usize) -> Vec<&Book> {
         self.titles
             .prefixes(prefix, limit)
             .into_iter()
             .filter_map(|(id, _)| self.book(id))
             .collect()
+    }
+
+    /// Popularity-ranked author prefix autocomplete.
+    pub fn author_autocomplete(&self, prefix: &str, limit: usize) -> Vec<String> {
+        self.authors
+            .prefixes(prefix, limit)
+            .into_iter()
+            .map(|(_, label)| label)
+            .collect()
+    }
+
+    /// Full-text search through the inverted index; ranked by field-weight sum,
+    /// then popularity, then title (deterministic, no IDF).
+    pub fn full_text_search(&self, query: &str, limit: usize) -> Vec<(&Book, u32)> {
+        let mut hits: Vec<(&Book, u32)> = self
+            .inverted
+            .search(query, limit.max(1))
+            .into_iter()
+            .filter_map(|(id, score)| self.book(id).map(|book| (book, score)))
+            .collect();
+        hits.sort_by_key(|&(book, score)| {
+            (
+                std::cmp::Reverse(score),
+                std::cmp::Reverse(book.popularity),
+                book.title.clone(),
+            )
+        });
+        hits.truncate(limit);
+        hits
+    }
+
+    pub fn inverted_terms(&self) -> usize {
+        self.inverted.len()
     }
 
     /// Inclusive title range from the AVL tree, optionally capped.
@@ -151,7 +348,7 @@ impl Catalog {
             .collect()
     }
 
-    /// Paginated alphabetical browse backed by an in-order AVL walk.
+    /// Rank-based paginated alphabetical browse backed by the AVL tree.
     pub fn list_by_title(&self, offset: usize, limit: usize) -> Vec<&Book> {
         self.by_title
             .in_order_page(offset, limit)
@@ -166,32 +363,75 @@ impl Catalog {
         self.record_checkout_weighted(a, b, 1)
     }
 
-    /// Record a pre-aggregated co-borrow weight (used when loading SQLite).
+    /// Record a pre-aggregated co-borrow weight (used by CLI/tests).
     pub fn record_checkout_weighted(&mut self, a: BookId, b: BookId, weight: u32) -> Result<()> {
+        self.record_checkout_timed(a, b, weight, weight as f64, None)
+    }
+
+    /// Record a time-aware edge with decayed score and newest event timestamp.
+    pub fn record_checkout_timed(
+        &mut self,
+        a: BookId,
+        b: BookId,
+        weight: u32,
+        score: f64,
+        last_coborrow_at: Option<DateTime<Utc>>,
+    ) -> Result<()> {
         if self.book(a).is_none() {
             return Err(LibrarianError::BookNotFound(a));
         }
         if self.book(b).is_none() {
             return Err(LibrarianError::BookNotFound(b));
         }
-        self.graph.add_edge_weight(a, b, weight)
+        self.graph
+            .add_timed_edge(a, b, weight, score, last_coborrow_at)
     }
 
-    /// Recommendations through weighted Dijkstra over the co-borrow graph.
-    pub fn recommend(&self, seed: BookId, depth: usize, limit: usize) -> Vec<(&Book, f64)> {
+    /// Time-aware recommendations through weighted Dijkstra over the graph.
+    pub fn recommend_at(
+        &self,
+        seed: BookId,
+        depth: usize,
+        limit: usize,
+        half_life_days: f64,
+        now: DateTime<Utc>,
+    ) -> Vec<RecommendationInfo<'_>> {
         self.graph
-            .recommend(seed, depth, limit)
+            .recommend_at(seed, depth, limit, half_life_days, now, self.snapshot_at)
             .into_iter()
-            .filter_map(|(id, distance)| self.book(id).map(|book| (book, distance)))
+            .filter_map(|(id, distance, score, last)| {
+                self.book(id).map(|book| RecommendationInfo {
+                    book,
+                    distance,
+                    score,
+                    last_coborrow_at: last,
+                })
+            })
             .collect()
     }
 
-    /// Direct co-borrow neighbours of a book with their edge weights.
-    pub fn neighbors(&self, id: BookId) -> Vec<(&Book, u32)> {
+    /// Recommendations using default half-life and no extra elapsed decay.
+    pub fn recommend(&self, seed: BookId, depth: usize, limit: usize) -> Vec<(&Book, f64)> {
+        self.recommend_at(seed, depth, limit, DEFAULT_HALF_LIFE_DAYS, Utc::now())
+            .into_iter()
+            .map(|info| (info.book, info.distance))
+            .collect()
+    }
+
+    /// Direct co-borrow neighbours with edge metadata.
+    pub fn neighbors_detailed(&self, id: BookId) -> Vec<(&Book, Edge)> {
         self.graph
             .neighbors(id)
             .iter()
-            .filter_map(|&(neighbor, weight)| self.book(neighbor).map(|book| (book, weight)))
+            .filter_map(|&(neighbor, edge)| self.book(neighbor).map(|book| (book, edge)))
+            .collect()
+    }
+
+    /// Direct co-borrow neighbours with their raw edge weights.
+    pub fn neighbors(&self, id: BookId) -> Vec<(&Book, u32)> {
+        self.neighbors_detailed(id)
+            .into_iter()
+            .map(|(book, edge)| (book, edge.weight))
             .collect()
     }
 
@@ -209,6 +449,58 @@ impl Catalog {
         self.books.len()
     }
 
+    /// All book ids in ascending order (used by demo seeding).
+    pub fn books_ids_sorted(&self) -> Vec<i32> {
+        let mut ids: Vec<i32> = self.books.keys().copied().collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// Distinct genre/author/language facets with counts.
+    pub fn facets(&self) -> (Vec<(String, usize)>, Vec<(String, usize)>, Vec<(String, usize)>) {
+        let mut genres: HashMap<&str, usize> = HashMap::new();
+        let mut langs: HashMap<&str, usize> = HashMap::new();
+        let mut authors: HashMap<&str, usize> = HashMap::new();
+        for book in self.books.values() {
+            for genre in &book.genres {
+                *genres.entry(genre.as_str()).or_insert(0) += 1;
+            }
+            if let Some(lang) = &book.language {
+                *langs.entry(lang.as_str()).or_insert(0) += 1;
+            }
+            *authors.entry(book.author.as_str()).or_insert(0) += 1;
+        }
+        let sorted = |map: HashMap<&str, usize>| {
+            let mut items: Vec<(String, usize)> = map
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect();
+            items.sort_by_key(|(k, v)| (std::cmp::Reverse(*v), k.clone()));
+            items
+        };
+        (sorted(genres), sorted(langs), sorted(authors))
+    }
+
+    /// Distinct subjects with counts (top `limit`).
+    pub fn subject_facets(&self, limit: usize) -> Vec<(String, usize)> {
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        let mut seen: HashSet<(i32, &str)> = HashSet::new();
+        for book in self.books.values() {
+            for subject in &book.subjects {
+                if seen.insert((book.id, subject.as_str())) {
+                    *counts.entry(subject.as_str()).or_insert(0) += 1;
+                }
+            }
+        }
+        let mut items: Vec<(String, usize)> = counts
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect();
+        items.sort_by_key(|(k, v)| (std::cmp::Reverse(*v), k.clone()));
+        items.truncate(limit);
+        items
+    }
+
     pub fn stats(&self) -> CatalogStats {
         CatalogStats {
             books: self.books.len(),
@@ -219,6 +511,7 @@ impl Catalog {
             graph_nodes: self.graph.node_count(),
             graph_edges: self.graph.edge_count(),
             hash_load_factor: self.by_isbn.load_factor(),
+            inverted_terms: self.inverted.len(),
         }
     }
 }
@@ -237,12 +530,14 @@ mod tests {
     }
 
     #[test]
-    fn catalogue_wires_all_four_structures() {
+    fn catalogue_wires_all_structures() {
         let mut c = sample();
         assert_eq!(c.find_by_isbn("978-0000000001").unwrap().title, "Dune");
         assert_eq!(c.find_by_title("dune")[0].id, 0);
         let prefix: Vec<i32> = c.autocomplete("dune", 10).iter().map(|b| b.id).collect();
         assert_eq!(prefix, vec![0, 1]);
+        assert_eq!(c.author_autocomplete("frank", 10), vec!["Frank Herbert"]);
+        assert_eq!(c.full_text_search("dune messiah", 10)[0].0.id, 1);
         c.record_checkout(0, 1).unwrap();
         let recs = c.recommend(0, 1, 10);
         assert_eq!(recs[0].0.id, 1);
@@ -368,6 +663,7 @@ mod tests {
         assert!(c.find_by_isbn("9780000000002").is_none());
         assert!(c.find_by_title("Dune Messiah").is_empty());
         assert!(c.autocomplete("dune", 10).iter().all(|b| b.id != 1));
+        assert!(c.full_text_search("messiah", 10).is_empty());
         assert!(c.neighbors(0).is_empty());
         assert!(c.neighbors(5).is_empty());
 
@@ -394,5 +690,19 @@ mod tests {
         assert_eq!(remaining, vec![1]);
         let autocomplete: Vec<i32> = c.autocomplete("dune", 10).iter().map(|b| b.id).collect();
         assert_eq!(autocomplete, vec![1]);
+    }
+
+    #[test]
+    fn targeted_update_changes_indexes_without_rebuilding() {
+        let mut c = sample();
+        c.record_checkout(0, 1).unwrap();
+        c.update_book(0, "9780000000099", "Élusione", "Another Author")
+            .unwrap();
+        assert_eq!(c.find_by_isbn("9780000000099").unwrap().id, 0);
+        assert_eq!(c.find_by_title("elusione")[0].id, 0);
+        assert_eq!(c.autocomplete("elus", 5)[0].id, 0);
+        assert_eq!(c.author_autocomplete("another", 5), vec!["Another Author"]);
+        assert_eq!(c.neighbors(0)[0].0.id, 1, "graph edges survive targeted update");
+        assert_eq!(c.stats().graph_edges, 1);
     }
 }

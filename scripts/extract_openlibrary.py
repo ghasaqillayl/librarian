@@ -44,6 +44,53 @@ def normalise_isbn(value):
     return re.sub(r"[^0-9A-Za-z]", "", value).upper()
 
 
+def publish_year(rec):
+    match = re.search(r"(\d{4})", str(rec.get("publish_date") or ""))
+    if not match:
+        return ""
+    year = int(match.group(1))
+    return str(year) if 1000 <= year <= 2100 else ""
+
+
+def first_language(rec):
+    for lang in rec.get("languages") or []:
+        if isinstance(lang, dict) and isinstance(lang.get("key"), str):
+            code = lang["key"].rstrip("/").rsplit("/", 1)[-1].strip()
+            if code:
+                return code[:12]
+    return ""
+
+
+def first_publisher(rec):
+    for name in rec.get("publishers") or []:
+        if isinstance(name, str) and name.strip():
+            return name.strip()[:160]
+    return ""
+
+
+def cover_id(rec):
+    covers = rec.get("covers") or []
+    if isinstance(covers, list) and covers and isinstance(covers[0], int) and covers[0] > 0:
+        return str(covers[0])
+    return ""
+
+
+def subjects(rec, limit=10):
+    out = []
+    seen = set()
+    for subject in rec.get("subjects") or []:
+        if not isinstance(subject, str):
+            continue
+        cleaned = subject.strip()[:100]
+        key = cleaned.lower()
+        if cleaned and key not in seen:
+            seen.add(key)
+            out.append(cleaned)
+        if len(out) >= limit:
+            break
+    return "|".join(out)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--authors", required=True, help="ol_dump_authors_*.txt.gz")
@@ -81,16 +128,39 @@ def main():
         author = ", ".join(dict.fromkeys(names)) or "Unknown"
 
         seen.add(isbn)
-        rows.append((isbn, title.strip(), author))
+        rows.append(
+            (
+                isbn,
+                title.strip(),
+                author,
+                publish_year(rec),
+                first_language(rec),
+                first_publisher(rec),
+                cover_id(rec),
+                subjects(rec),
+            )
+        )
         if len(rows) >= args.limit:
             break
 
     with open(args.out, "w", newline="", encoding="utf-8") as out:
         writer = csv.writer(out)
-        writer.writerow(["isbn", "title", "author"])
+        writer.writerow(
+            [
+                "isbn",
+                "title",
+                "author",
+                "publish_year",
+                "language",
+                "publisher",
+                "cover_id",
+                "subjects",
+            ]
+        )
         writer.writerows(rows)
 
-    print(f"wrote {len(rows)} books to {args.out}")
+    with_meta = sum(1 for row in rows if row[3] or row[4] or row[6] or row[7])
+    print(f"wrote {len(rows)} books ({with_meta} with metadata) to {args.out}")
 
 
 if __name__ == "__main__":

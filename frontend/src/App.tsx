@@ -1,28 +1,88 @@
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import RequireAuth from './components/RequireAuth';
 import Sidebar from './components/Sidebar';
+import { AuthProvider } from './context/AuthContext';
 import AddBookPage from './pages/AddBookPage';
+import AdminPage from './pages/AdminPage';
+import AnalyticsPage from './pages/AnalyticsPage';
 import BookDetailPage from './pages/BookDetailPage';
 import CataloguePage from './pages/CataloguePage';
+import CirculationPage from './pages/CirculationPage';
+import CopiesPage from './pages/CopiesPage';
+import LoginPage from './pages/LoginPage';
+import MyLibraryPage from './pages/MyLibraryPage';
 import NotFoundPage from './pages/NotFoundPage';
 import RangePage from './pages/RangePage';
+import SignupPage from './pages/SignupPage';
 import StatsPage from './pages/StatsPage';
 
 export default function App() {
   return (
     <BrowserRouter>
-      <div className="app-shell">
-        <Sidebar />
-        <main className="content">
-          <Routes>
-            <Route path="/" element={<CataloguePage />} />
-            <Route path="/books/:id" element={<BookDetailPage />} />
-            <Route path="/range" element={<RangePage />} />
-            <Route path="/add" element={<AddBookPage />} />
-            <Route path="/stats" element={<StatsPage />} />
-            <Route path="*" element={<NotFoundPage />} />
-          </Routes>
-        </main>
-      </div>
+      <AuthProvider>
+        <div className="app-shell">
+          <Sidebar />
+          <main className="content">
+            <Routes>
+              <Route path="/" element={<CataloguePage />} />
+              <Route path="/books/:id" element={<BookDetailPage />} />
+              <Route path="/range" element={<RangePage />} />
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/signup" element={<SignupPage />} />
+              <Route path="/stats" element={<StatsPage />} />
+              <Route
+                path="/add"
+                element={
+                  <RequireAuth roles={['admin', 'staff']}>
+                    <AddBookPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/admin"
+                element={
+                  <RequireAuth roles={['admin', 'staff']}>
+                    <AdminPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/copies"
+                element={
+                  <RequireAuth roles={['admin', 'staff']}>
+                    <CopiesPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/circulation"
+                element={
+                  <RequireAuth roles={['admin', 'staff']}>
+                    <CirculationPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/analytics"
+                element={
+                  <RequireAuth roles={['admin', 'staff']}>
+                    <AnalyticsPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/my-library"
+                element={
+                  <RequireAuth roles={['admin', 'staff', 'patron']}>
+                    <MyLibraryPage />
+                  </RequireAuth>
+                }
+              />
+              <Route path="*" element={<NotFoundPage />} />
+            </Routes>
+          </main>
+        </div>
+      </AuthProvider>
     </BrowserRouter>
   );
 }
