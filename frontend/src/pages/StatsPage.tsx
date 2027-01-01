@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react';
 import { errorMessage, getStats, type StatsResponse } from '../api';
+import { ButtonLink } from '../components/ui/Button';
+import Notice from '../components/ui/Notice';
+import PageHeader from '../components/ui/PageHeader';
+import { useAuth } from '../context/AuthContext';
 
 export default function StatsPage() {
+  const { isStaff } = useAuth();
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -25,38 +30,40 @@ export default function StatsPage() {
 
   return (
     <section>
-      <header className="page-header">
-        <div>
-          <h1>Stats</h1>
-          <p className="muted">SQLite row counts and in-memory structure sizes.</p>
-        </div>
-      </header>
+      <PageHeader
+        title="System stats"
+        subtitle="SQLite row counts and in-memory structure sizes."
+        actions={
+          isStaff ? (
+            <ButtonLink to="/analytics" variant="secondary">
+              Analytics
+            </ButtonLink>
+          ) : undefined
+        }
+      />
 
       {loading && <p className="state">Loading stats…</p>}
-      {error && <p className="state error-text">{error}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
       {stats && (
         <>
-          <h2>SQLite</h2>
-          <div className="grid stats-grid">
-            <StatCard label="Books" value={stats.db_books} />
-            <StatCard label="Co-borrow edges" value={stats.db_edges} />
+          <p className="eyebrow section-title">SQLite</p>
+          <div className="stat-grid">
+            <Kpi label="Books" value={stats.db_books} tone="catalogue" />
+            <Kpi label="Co-borrow edges" value={stats.db_edges} tone="catalogue" />
           </div>
 
-          <h2>In-memory structures</h2>
-          <div className="grid stats-grid">
-            <StatCard label="Books" value={stats.catalog.books} />
-            <StatCard label="ISBN entries" value={stats.catalog.isbns} />
-            <StatCard label="Trie titles" value={stats.catalog.titles} />
-            <StatCard label="AVL nodes" value={stats.catalog.avl_len} />
-            <StatCard label="AVL height" value={stats.catalog.avl_height} />
-            <StatCard label="Graph nodes" value={stats.catalog.graph_nodes} />
-            <StatCard label="Graph edges" value={stats.catalog.graph_edges} />
-            <StatCard
-              label="Hash load factor"
-              value={stats.catalog.hash_load_factor.toFixed(4)}
-            />
-            <StatCard label="Inverted-index books" value={stats.catalog.inverted_terms} />
-            <StatCard label="Recommendation cache" value={stats.catalog.recommendation_cache_len} />
+          <p className="eyebrow section-title">In-memory structures</p>
+          <div className="stat-grid">
+            <Kpi label="Books" value={stats.catalog.books} tone="insights" />
+            <Kpi label="ISBN entries" value={stats.catalog.isbns} tone="insights" />
+            <Kpi label="Trie titles" value={stats.catalog.titles} tone="insights" />
+            <Kpi label="AVL nodes" value={stats.catalog.avl_len} tone="insights" />
+            <Kpi label="AVL height" value={stats.catalog.avl_height} tone="insights" />
+            <Kpi label="Graph nodes" value={stats.catalog.graph_nodes} tone="insights" />
+            <Kpi label="Graph edges" value={stats.catalog.graph_edges} tone="insights" />
+            <Kpi label="Hash load factor" value={stats.catalog.hash_load_factor.toFixed(4)} tone="insights" />
+            <Kpi label="Inverted-index books" value={stats.catalog.inverted_terms} tone="insights" />
+            <Kpi label="Recommendation cache" value={stats.catalog.recommendation_cache_len} tone="insights" />
           </div>
         </>
       )}
@@ -64,11 +71,11 @@ export default function StatsPage() {
   );
 }
 
-function StatCard({ label, value }: { label: string; value: number | string }) {
+function Kpi({ label, value, tone }: { label: string; value: number | string; tone: string }) {
   return (
-    <div className="panel stat-card">
-      <span className="stat-value">{value}</span>
-      <span className="muted">{label}</span>
+    <div className={`kpi kpi-${tone}`}>
+      <span className="kpi-label">{label}</span>
+      <span className="kpi-value">{value}</span>
     </div>
   );
 }

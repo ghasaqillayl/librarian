@@ -16,8 +16,21 @@ import {
   type Loan,
   type User,
 } from '../api';
+import { Button } from '../components/ui/Button';
+import EmptyState from '../components/ui/EmptyState';
+import Notice from '../components/ui/Notice';
+import PageHeader from '../components/ui/PageHeader';
+import Tabs, { type TabItem } from '../components/ui/Tabs';
+import Tag from '../components/ui/Tag';
 
 type Tab = 'checkout' | 'loans' | 'holds' | 'fines';
+
+const TABS: TabItem<Tab>[] = [
+  { value: 'checkout', label: 'Checkout' },
+  { value: 'loans', label: 'Loans' },
+  { value: 'holds', label: 'Holds' },
+  { value: 'fines', label: 'Fines' },
+];
 
 export default function CirculationPage() {
   const [tab, setTab] = useState<Tab>('checkout');
@@ -26,44 +39,32 @@ export default function CirculationPage() {
 
   return (
     <section>
-      <header className="page-header">
-        <div>
-          <h1>Circulation desk</h1>
-          <p className="muted">Checkout, returns, renewals, holds and fines.</p>
-        </div>
-      </header>
+      <PageHeader title="Circulation" subtitle="Checkout, returns, renewals, holds and fines." />
 
-      <div className="tabs">
-        {(
-          [
-            ['checkout', 'Checkout'],
-            ['loans', 'Loans & returns'],
-            ['holds', 'Holds'],
-            ['fines', 'Fines'],
-          ] as [Tab, string][]
-        ).map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            className={tab === value ? 'button active' : 'button'}
-            onClick={() => {
-              setTab(value);
-              setError(null);
-              setMessage(null);
-            }}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        label="Circulation sections"
+        items={TABS}
+        value={tab}
+        onChange={(next) => {
+          setTab(next);
+          setError(null);
+          setMessage(null);
+        }}
+      />
 
-      {error && <p className="state error-text">{error}</p>}
-      {message && <p className="state success-text">{message}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
+      {message && <Notice tone="success">{message}</Notice>}
 
       {tab === 'checkout' && <CheckoutTab onError={setError} onMessage={setMessage} />}
-      {tab === 'loans' && <LoansTab onError={setError} onMessage={setMessage} onDone={() => {
-        setTab('checkout');
-      }} />}
+      {tab === 'loans' && (
+        <LoansTab
+          onError={setError}
+          onMessage={setMessage}
+          onDone={() => {
+            setTab('checkout');
+          }}
+        />
+      )}
       {tab === 'holds' && <HoldsTab onError={setError} onMessage={setMessage} />}
       {tab === 'fines' && <FinesTab onError={setError} onMessage={setMessage} />}
     </section>
@@ -85,7 +86,7 @@ function CheckoutTab({ onError, onMessage }: TabProps) {
 
   useEffect(() => {
     const q = patronQuery.trim();
-    if (!q) {
+    if (!q || patron) {
       setPatrons([]);
       return;
     }
@@ -103,7 +104,7 @@ function CheckoutTab({ onError, onMessage }: TabProps) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [patronQuery]);
+  }, [patronQuery, patron]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -141,52 +142,88 @@ function CheckoutTab({ onError, onMessage }: TabProps) {
   }
 
   return (
-    <form className="panel form-stack" onSubmit={handleSubmit} noValidate>
-      <h2>Check out a copy</h2>
-      <label>
-        Patron (approved members)
-        <input
-          value={patron ? `${patron.display_name} <${patron.email}> (#${patron.id})` : patronQuery}
-          onChange={(e) => {
-            setPatron(null);
-            setPatronQuery(e.target.value);
-          }}
-          placeholder="Search by name, email or card number"
-        />
-      </label>
-      {!patron && patrons.length > 0 && (
-        <ul className="list picker">
-          {patrons.map((p) => (
-            <li key={p.id}>
-              <button
-                type="button"
-                className="link-button"
-                onClick={() => {
-                  setPatron(p);
-                  setPatrons([]);
-                }}
-              >
-                {p.display_name} <span className="muted">&lt;{p.email}&gt; · {p.card_number ?? 'no card'}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="form-row">
-        <label>
-          Copy id (optional)
-          <input value={copyId} onChange={(e) => setCopyId(e.target.value)} inputMode="numeric" placeholder="e.g. 42" />
-        </label>
-        <label>
-          Book id (auto-pick a copy)
-          <input value={bookId} onChange={(e) => setBookId(e.target.value)} inputMode="numeric" placeholder="e.g. 1001" />
-        </label>
+    <form onSubmit={handleSubmit} noValidate>
+      <div className="checkout-grid">
+        <div className="panel">
+          <h2 className="section-title">Patron</h2>
+          <div className="checkout-patron">
+            {patron ? (
+              <div className="selected-card">
+                <span>
+                  <strong>{patron.display_name}</strong>{' '}
+                  <span className="muted small">
+                    &lt;{patron.email}&gt; · {patron.card_number ?? 'no card'}
+                  </span>
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setPatron(null);
+                    setPatronQuery('');
+                  }}
+                >
+                  Change
+                </Button>
+              </div>
+            ) : (
+              <>
+                <label className="field">
+                  Approved patron
+                  <input
+                    value={patronQuery}
+                    onChange={(e) => setPatronQuery(e.target.value)}
+                    placeholder="Search by name, email or card number"
+                  />
+                </label>
+                {patrons.length > 0 && (
+                  <ul className="picker">
+                    {patrons.map((p) => (
+                      <li key={p.id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPatron(p);
+                            setPatrons([]);
+                          }}
+                        >
+                          {p.display_name}{' '}
+                          <span className="muted">
+                            &lt;{p.email}&gt; · {p.card_number ?? 'no card'}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="panel">
+          <h2 className="section-title">Item</h2>
+          <div className="checkout-patron">
+            <label className="field">
+              Copy id (optional)
+              <input value={copyId} onChange={(e) => setCopyId(e.target.value)} inputMode="numeric" placeholder="e.g. 42" />
+            </label>
+            <label className="field">
+              Book id (auto-pick a copy)
+              <input value={bookId} onChange={(e) => setBookId(e.target.value)} inputMode="numeric" placeholder="e.g. 1001" />
+            </label>
+            <p className="hint">Enter one: a copy id takes precedence over a book id.</p>
+          </div>
+        </div>
       </div>
-      <p className="hint">Loan period is 14 days, max 5 active loans per patron, max 2 renewals.</p>
-      <div className="actions">
-        <button type="submit" className="button primary" disabled={busy}>
-          {busy ? 'Checking out…' : 'Check out'}
-        </button>
+
+      <div className="checkout-foot">
+        <p className="hint">Loan period is 14 days, max 5 active loans per patron, max 2 renewals.</p>
+        <div className="actions">
+          <Button type="submit" variant="primary" disabled={busy}>
+            {busy ? 'Checking out…' : 'Check out'}
+          </Button>
+        </div>
       </div>
     </form>
   );
@@ -249,24 +286,27 @@ function LoansTab({ onError, onMessage }: TabProps & { onDone?: () => void }) {
   }
 
   return (
-    <div className="panel">
-      <div className="form-row" style={{ marginBottom: '1rem' }}>
-        <label className="narrow">
-          Status
-          <select value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="active">Active</option>
-            <option value="overdue">Overdue</option>
-            <option value="returned">Returned</option>
-            <option value="">All</option>
-          </select>
-        </label>
-        <label>
-          Search
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Title, patron or barcode" />
-        </label>
+    <div>
+      <div className="toolbar">
+        <div className="toolbar-filters">
+          <label className="field field-narrow">
+            Status
+            <select value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="active">Active</option>
+              <option value="overdue">Overdue</option>
+              <option value="returned">Returned</option>
+              <option value="">All</option>
+            </select>
+          </label>
+          <label className="field">
+            Search
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Title, patron or barcode" />
+          </label>
+        </div>
       </div>
-      {loading && <p className="muted">Loading…</p>}
-      {!loading && loans.length === 0 && <p className="muted">No loans match.</p>}
+
+      {loading && <p className="state">Loading loans…</p>}
+      {!loading && loans.length === 0 && <EmptyState title="No loans match." />}
       {loans.length > 0 && (
         <div className="table-wrap">
           <table className="table">
@@ -278,44 +318,54 @@ function LoansTab({ onError, onMessage }: TabProps & { onDone?: () => void }) {
                 <th>Patron</th>
                 <th>Checked out</th>
                 <th>Due</th>
-                <th>Renewals</th>
-                <th>Actions</th>
+                <th className="cell-num">Renewals</th>
+                <th className="cell-actions">Actions</th>
               </tr>
             </thead>
             <tbody>
               {loans.map((loan) => (
-                <tr key={loan.id}>
-                  <td className="muted">{loan.id}</td>
-                  <td>{loan.book_title}</td>
+                <tr key={loan.id} className={loan.overdue && !loan.returned_at ? 'row-overdue' : undefined}>
+                  <td className="muted num">{loan.id}</td>
+                  <td className="cell-book">{loan.book_title}</td>
                   <td className="mono">{loan.barcode}</td>
                   <td>{loan.patron_name}</td>
-                  <td>{formatDate(loan.checked_out_at)}</td>
+                  <td className="num">{formatDate(loan.checked_out_at)}</td>
                   <td>
-                    {formatDate(loan.due_at)}{' '}
-                    {loan.overdue && <span className="badge status-suspended">overdue</span>}
-                    {loan.returned_at && <span className="badge status-approved">returned</span>}
-                  </td>
-                  <td>{loan.renewal_count}</td>
-                  <td className="actions">
-                    {!loan.returned_at && (
+                    <span className="num">{formatDate(loan.due_at)}</span>
+                    {loan.overdue && !loan.returned_at && (
                       <>
-                        <button
-                          type="button"
-                          className="button primary"
+                        {' '}
+                        <Tag tone="bad">overdue</Tag>
+                      </>
+                    )}
+                    {loan.returned_at && (
+                      <>
+                        {' '}
+                        <Tag tone="ok">returned</Tag>
+                      </>
+                    )}
+                  </td>
+                  <td className="cell-num">{loan.renewal_count}</td>
+                  <td className="cell-actions">
+                    {!loan.returned_at && (
+                      <div className="actions">
+                        <Button
+                          size="sm"
+                          variant="secondary"
                           disabled={busyId === loan.id}
                           onClick={() => void handleReturn(loan)}
                         >
                           Return
-                        </button>
-                        <button
-                          type="button"
-                          className="button"
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
                           disabled={busyId === loan.id || loan.renewal_count >= 2}
                           onClick={() => void handleRenew(loan)}
                         >
                           Renew
-                        </button>
-                      </>
+                        </Button>
+                      </div>
                     )}
                   </td>
                 </tr>
@@ -360,51 +410,54 @@ function HoldsTab({ onError, onMessage }: TabProps) {
   }
 
   return (
-    <div className="panel">
-      <div className="form-row" style={{ marginBottom: '1rem' }}>
-        <label className="narrow">
-          Status
-          <select value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="waiting">Waiting</option>
-            <option value="ready">Ready for pickup</option>
-            <option value="">All</option>
-          </select>
-        </label>
+    <div>
+      <div className="toolbar">
+        <div className="toolbar-filters">
+          <label className="field field-narrow">
+            Status
+            <select value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="waiting">Waiting</option>
+              <option value="ready">Ready for pickup</option>
+              <option value="">All</option>
+            </select>
+          </label>
+        </div>
       </div>
-      {loading && <p className="muted">Loading…</p>}
-      {!loading && holds.length === 0 && <p className="muted">No holds.</p>}
+
+      {loading && <p className="state">Loading holds…</p>}
+      {!loading && holds.length === 0 && <EmptyState title="No holds." />}
       {holds.length > 0 && (
         <div className="table-wrap">
           <table className="table">
             <thead>
               <tr>
                 <th>#</th>
-                <th>Position</th>
+                <th className="cell-num">Position</th>
                 <th>Book</th>
                 <th>Patron</th>
                 <th>Placed</th>
                 <th>Status</th>
                 <th>Pickup by</th>
-                <th>Actions</th>
+                <th className="cell-actions">Actions</th>
               </tr>
             </thead>
             <tbody>
               {holds.map((hold) => (
                 <tr key={hold.id}>
-                  <td className="muted">{hold.id}</td>
-                  <td>{hold.position}</td>
-                  <td>{hold.book_title}</td>
+                  <td className="muted num">{hold.id}</td>
+                  <td className="cell-num">{hold.position}</td>
+                  <td className="cell-book">{hold.book_title}</td>
                   <td>{hold.patron_name}</td>
-                  <td>{formatDate(hold.placed_at)}</td>
+                  <td className="num">{formatDate(hold.placed_at)}</td>
                   <td>
-                    <span className={`badge status-${hold.status === 'ready' ? 'approved' : 'pending'}`}>{hold.status}</span>
+                    <Tag tone={hold.status === 'ready' ? 'ok' : 'warn'}>{hold.status}</Tag>
                   </td>
-                  <td>{hold.expires_at ? formatDate(hold.expires_at) : '—'}</td>
-                  <td>
+                  <td className="num">{hold.expires_at ? formatDate(hold.expires_at) : '—'}</td>
+                  <td className="cell-actions">
                     {(hold.status === 'waiting' || hold.status === 'ready') && (
-                      <button type="button" className="button danger" onClick={() => void handleCancel(hold)}>
+                      <Button size="sm" variant="danger" onClick={() => void handleCancel(hold)}>
                         Cancel
-                      </button>
+                      </Button>
                     )}
                   </td>
                 </tr>
@@ -453,23 +506,26 @@ function FinesTab({ onError, onMessage }: TabProps) {
   }
 
   return (
-    <div className="panel">
-      <div className="form-row" style={{ marginBottom: '1rem' }}>
-        <label className="narrow">
-          Status
-          <select value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="unpaid">Unpaid</option>
-            <option value="paid">Paid</option>
-            <option value="waived">Waived</option>
-            <option value="">All</option>
-          </select>
-        </label>
-        <p className="muted" style={{ alignSelf: 'flex-end' }}>
-          Total unpaid: <strong>£{total.toFixed(2)}</strong>
+    <div>
+      <div className="toolbar">
+        <div className="toolbar-filters">
+          <label className="field field-narrow">
+            Status
+            <select value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="unpaid">Unpaid</option>
+              <option value="paid">Paid</option>
+              <option value="waived">Waived</option>
+              <option value="">All</option>
+            </select>
+          </label>
+        </div>
+        <p className="toolbar-summary">
+          Unpaid total: <strong>£{total.toFixed(2)}</strong>
         </p>
       </div>
-      {loading && <p className="muted">Loading…</p>}
-      {!loading && fines.length === 0 && <p className="muted">No fines.</p>}
+
+      {loading && <p className="state">Loading fines…</p>}
+      {!loading && fines.length === 0 && <EmptyState title="No fines." />}
       {fines.length > 0 && (
         <div className="table-wrap">
           <table className="table">
@@ -477,32 +533,36 @@ function FinesTab({ onError, onMessage }: TabProps) {
               <tr>
                 <th>#</th>
                 <th>Patron</th>
-                <th>Amount</th>
+                <th className="cell-num">Amount</th>
                 <th>Reason</th>
                 <th>Assessed</th>
                 <th>Status</th>
-                <th>Actions</th>
+                <th className="cell-actions">Actions</th>
               </tr>
             </thead>
             <tbody>
               {fines.map((fine) => (
                 <tr key={fine.id}>
-                  <td className="muted">{fine.id}</td>
+                  <td className="muted num">{fine.id}</td>
                   <td>{fine.patron_name}</td>
-                  <td>£{fine.amount.toFixed(2)}</td>
+                  <td className="cell-num num">£{fine.amount.toFixed(2)}</td>
                   <td>{fine.reason}</td>
-                  <td>{formatDate(fine.assessed_at)}</td>
-                  <td>{fine.status}</td>
-                  <td className="actions">
+                  <td className="num">{formatDate(fine.assessed_at)}</td>
+                  <td>
+                    <Tag tone={fine.status === 'paid' ? 'ok' : fine.status === 'waived' ? 'neutral' : 'bad'}>
+                      {fine.status}
+                    </Tag>
+                  </td>
+                  <td className="cell-actions">
                     {fine.status === 'unpaid' && (
-                      <>
-                        <button type="button" className="button primary" onClick={() => void settle(fine.id, 'pay')}>
+                      <div className="actions">
+                        <Button size="sm" variant="secondary" onClick={() => void settle(fine.id, 'pay')}>
                           Mark paid
-                        </button>
-                        <button type="button" className="button" onClick={() => void settle(fine.id, 'waive')}>
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => void settle(fine.id, 'waive')}>
                           Waive
-                        </button>
-                      </>
+                        </Button>
+                      </div>
                     )}
                   </td>
                 </tr>

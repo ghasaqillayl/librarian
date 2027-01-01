@@ -1,4 +1,5 @@
-//! Authentication routes: signup + console 2FA, login, sessions, password strength.
+//! Authentication routes: signup + console email-verification code, login, sessions, password strength.
+//! Note: the code is only requested at signup; login itself is email + password (single factor).
 
 use std::sync::Arc;
 
@@ -19,15 +20,25 @@ use crate::appstate::AppState;
 use crate::auth::{self, TWOFA_TTL_MINUTES};
 use crate::auth_db;
 
-pub fn router() -> Router<Arc<AppState>> {
+/// Routes that consume credentials or verification codes and must be rate limited.
+pub fn rate_limited_router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/auth/signup", post(signup))
-        .route("/api/auth/verify-2fa", post(verify_2fa))
-        .route("/api/auth/resend-2fa", post(resend_2fa))
+        .route("/api/auth/verify-email", post(verify_2fa))
+        .route("/api/auth/resend-verification", post(resend_2fa))
         .route("/api/auth/login", post(login))
+}
+
+/// Session/read-only routes that browsers call routinely; not rate limited.
+pub fn session_router() -> Router<Arc<AppState>> {
+    Router::new()
         .route("/api/auth/logout", post(logout))
         .route("/api/auth/me", get(me))
         .route("/api/auth/password-strength", post(password_strength))
+}
+
+pub fn router() -> Router<Arc<AppState>> {
+    rate_limited_router().merge(session_router())
 }
 
 fn validate_email(email: &str) -> Result<String, AppError> {
@@ -57,8 +68,10 @@ async fn signup(
         Json(json!({
             "user_id": user.id,
             "email": user.email,
-            "status": "pending_2fa",
-            "message": format!("2FA code printed to the server console; expires in {TWOFA_TTL_MINUTES} minutes")
+        "status": "pending_verification",
+        "message": format!(
+            "Signup verification code printed to the server console (email-verification stand-in); expires in {TWOFA_TTL_MINUTES} minutes"
+        )
         })),
     ))
 }
@@ -68,15 +81,18 @@ async fn verify_2fa(
     Json(req): Json<Verify2faRequest>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), AppError> {
     if req.code.trim().len() != 6 || !req.code.trim().chars().all(|c| c.is_ascii_digit()) {
-        return Err(AppError::Invalid2fa);
+        return Err(AppError::InvalidVerificationCode);
     }
     match auth_db::verify_2fa_challenge(&state.pool, &req.email, req.code.trim()).await? {
         auth_db::TwoFaOutcome::Ok => Ok((
             StatusCode::ACCEPTED,
-            Json(json!({ "status": "pending_approval", "message": "2FA verified; awaiting admin/staff approval" })),
+            Json(json!({
+                "status": "pending_approval",
+                "message": "Email verified; awaiting admin/staff approval"
+            })),
         )),
-        auth_db::TwoFaOutcome::Invalid => Err(AppError::Invalid2fa),
-        auth_db::TwoFaOutcome::Expired => Err(AppError::TwoFaExpired),
+        auth_db::TwoFaOutcome::Invalid => Err(AppError::InvalidVerificationCode),
+        auth_db::TwoFaOutcome::Expired => Err(AppError::VerificationExpired),
         auth_db::TwoFaOutcome::TooManyAttempts => Err(AppError::RateLimited),
     }
 }
@@ -91,10 +107,15 @@ async fn resend_2fa(
         .await?
         .ok_or(AppError::InvalidCredentials)?;
     if user.status != "pending" {
-        return Err(AppError::InvalidInput("account is not pending 2FA".into()));
+        return Err(AppError::InvalidInput(
+            "account is not awaiting signup verification".into(),
+        ));
     }
     auth_db::set_2fa_challenge(&state.pool, &email).await?;
-    Ok(Json(json!({ "status": "pending_2fa", "message": "new code printed to server console" })))
+    Ok(Json(json!({
+        "status": "pending_verification",
+        "message": "new signup verification code printed to server console"
+    })))
 }
 
 fn cookie_result(token: String, user: crate::auth_db::UserRecord) -> Response {

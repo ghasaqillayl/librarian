@@ -1,57 +1,35 @@
 //! A small, self-contained showcase of hand-written data structures applied to
 //! a library catalogue.
 //!
-//! The AVL tree, hash index, prefix trie, co-borrow graph and inverted index are
-//! all written from scratch. `sqlx` is used only as persistence plumbing.
+//! Source layout:
+//! - `core`: shared errors and text normalisation
+//! - `domain`: auth, catalogue, circulation and analytics modules
+//! - `storage`: SQLite persistence plumbing
+//! - `server`: Axum HTTP API and shared state
+//! - `structs`: AVL tree, hash index, prefix trie, inverted index and graph
+//!
+//! The legacy flat module paths (`librarian::auth`, `librarian::catalog`,
+//! `librarian::db`, ...) stay available as re-exports for callers and tests.
 
-pub mod analytics;
-pub mod appstate;
-pub mod auth;
-pub mod auth_db;
-pub mod catalog;
-pub mod catalogue_db;
-pub mod circulation;
-pub mod db;
-pub mod demo;
-pub mod enrich;
-pub mod errors;
-pub mod metadata;
+mod core;
+mod domain;
+mod storage;
+
 pub mod server;
 pub mod structs;
 
-use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+pub use core::errors;
+pub use core::text::{fold_key, normalise, normalise_isbn, tokenise};
 
-/// Accent-insensitive lowercase alphanumeric key used by the trie and inverted
-/// index: `Élusione` and `Elusione` fold to the same key.
-pub fn normalise(s: &str) -> String {
-    s.nfkd()
-        .filter(|c| !is_combining_mark(*c) && c.is_alphanumeric())
-        .flat_map(|c| c.to_lowercase())
-        .collect()
-}
+pub use domain::analytics;
+pub use domain::auth::service as auth;
+pub use domain::auth::store as auth_db;
+pub use domain::catalog::enrich;
+pub use domain::catalog::memory as catalog;
+pub use domain::catalog::metadata;
+pub use domain::catalog::queries as catalogue_db;
+pub use domain::circulation::demo;
+pub use domain::circulation::service as circulation;
 
-/// Accent-insensitive lowercase key that preserves spaces and punctuation
-/// (used by the AVL tree so `Dune` and `Dune Messiah` stay distinct).
-pub fn fold_key(s: &str) -> String {
-    s.nfkd()
-        .filter(|c| !is_combining_mark(*c))
-        .flat_map(|c| c.to_lowercase())
-        .collect()
-}
-
-/// Canonical ISBN form: strip separators and uppercase any trailing `X`.
-pub fn normalise_isbn(s: &str) -> String {
-    s.chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .map(|c| c.to_ascii_uppercase())
-        .collect()
-}
-
-/// Normalised word tokens for the inverted index (split first, then normalise
-/// each word so word boundaries survive accent folding).
-pub fn tokenise(s: &str) -> Vec<String> {
-    s.split(|c: char| !c.is_alphanumeric())
-        .map(normalise)
-        .filter(|word| word.len() >= 2)
-        .collect()
-}
+pub use server::state as appstate;
+pub use storage::db;

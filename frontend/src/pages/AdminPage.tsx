@@ -13,9 +13,21 @@ import {
   type CacheStatus,
   type User,
 } from '../api';
+import { Button } from '../components/ui/Button';
+import EmptyState from '../components/ui/EmptyState';
+import Notice from '../components/ui/Notice';
+import PageHeader from '../components/ui/PageHeader';
+import Tabs, { type TabItem } from '../components/ui/Tabs';
+import Tag, { type TagTone } from '../components/ui/Tag';
 import { useAuth } from '../context/AuthContext';
 
 type Tab = 'pending' | 'users' | 'staff' | 'cache';
+
+function statusTone(status: string): TagTone {
+  if (status === 'approved') return 'ok';
+  if (status === 'pending') return 'warn';
+  return 'bad';
+}
 
 export default function AdminPage() {
   const { isAdmin, user: me } = useAuth();
@@ -28,6 +40,7 @@ export default function AdminPage() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [showCreateStaff, setShowCreateStaff] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -93,47 +106,40 @@ export default function AdminPage() {
       });
       setMessage(`Staff account ${created.email} created.`);
       form.reset();
+      setShowCreateStaff(false);
       await load();
     } catch (err) {
       setError(errorMessage(err));
     }
   }
 
+  const tabs: TabItem<Tab>[] = [
+    { value: 'pending', label: 'Pending approvals', count: loading && pending.length === 0 ? undefined : pending.length },
+    { value: 'users', label: 'All users' },
+  ];
+  if (isAdmin) tabs.push({ value: 'staff', label: 'Staff management' });
+  tabs.push({ value: 'cache', label: 'Catalogue cache' });
+
   return (
     <section>
-      <header className="page-header">
-        <div>
-          <h1>Admin</h1>
-          <p className="muted">Approve patrons, manage staff and refresh the live catalogue cache.</p>
-        </div>
-      </header>
+      <PageHeader
+        title="Admin"
+        subtitle="Approve patrons, manage staff and refresh the live catalogue cache."
+      />
 
-      <div className="tabs">
-        <button type="button" className={tab === 'pending' ? 'button active' : 'button'} onClick={() => setTab('pending')}>
-          Pending approvals
-        </button>
-        <button type="button" className={tab === 'users' ? 'button active' : 'button'} onClick={() => setTab('users')}>
-          All users
-        </button>
-        {isAdmin && (
-          <button type="button" className={tab === 'staff' ? 'button active' : 'button'} onClick={() => setTab('staff')}>
-            Staff management
-          </button>
-        )}
-        <button type="button" className={tab === 'cache' ? 'button active' : 'button'} onClick={() => setTab('cache')}>
-          Catalogue cache
-        </button>
-      </div>
+      <Tabs label="Admin sections" items={tabs} value={tab} onChange={setTab} />
 
-      {error && <p className="state error-text">{error}</p>}
-      {message && <p className="state success-text">{message}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
+      {message && <Notice tone="success">{message}</Notice>}
 
       {tab === 'pending' && (
-        <div className="panel">
-          <h2>Pending patron accounts</h2>
-          {loading && <p className="muted">Loading…</p>}
-          {!loading && pending.length === 0 && <p className="muted">No pending signups.</p>}
-          {pending.length > 0 && (
+        <div className="panel panel-bleed">
+          <div className="panel-head">
+            <h2>Pending patron accounts</h2>
+          </div>
+          {!loading && pending.length === 0 ? (
+            <p className="panel-body muted">Queue clear — no pending signups.</p>
+          ) : (
             <div className="table-wrap">
               <table className="table">
                 <thead>
@@ -142,31 +148,33 @@ export default function AdminPage() {
                     <th>Name</th>
                     <th>Email</th>
                     <th>Signed up</th>
-                    <th>Actions</th>
+                    <th className="cell-actions">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {pending.map((u) => (
                     <tr key={u.id}>
-                      <td className="muted">{u.id}</td>
+                      <td className="muted num">{u.id}</td>
                       <td>{u.display_name}</td>
                       <td>{u.email}</td>
-                      <td>{formatTime(u.created_at)}</td>
-                      <td className="actions">
-                        <button
-                          type="button"
-                          className="button primary"
-                          onClick={() => void act(() => approveUser(u.id), `Approved ${u.email}.`)}
-                        >
-                          Approve
-                        </button>
-                        <button
-                          type="button"
-                          className="button danger"
-                          onClick={() => void act(() => rejectUser(u.id), `Rejected ${u.email}.`)}
-                        >
-                          Reject
-                        </button>
+                      <td className="num">{formatTime(u.created_at)}</td>
+                      <td className="cell-actions">
+                        <div className="actions">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => void act(() => approveUser(u.id), `Approved ${u.email}.`)}
+                          >
+                            Approve
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            onClick={() => void act(() => rejectUser(u.id), `Rejected ${u.email}.`)}
+                          >
+                            Reject
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -175,33 +183,37 @@ export default function AdminPage() {
             </div>
           )}
           <p className="hint">
-            Signup codes are printed to the server console (6-digit, 5-minute expiry). Only patrons who
-            verified their 2FA code appear here.
+            Signup verification codes are printed to the server console (6-digit, 5-minute expiry). Only
+            patrons who verified their email code appear here.
           </p>
         </div>
       )}
 
       {tab === 'users' && (
-        <div className="panel">
-          <form
-            className="inline-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void load();
-            }}
-          >
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search name, email or card number"
-            />
-            <button type="submit" className="button">
-              Search
-            </button>
-          </form>
-          {loading && <p className="muted">Loading…</p>}
-          {!loading && (
-            <div className="table-wrap" style={{ marginTop: '1rem' }}>
+        <div>
+          <div className="toolbar">
+            <form
+              className="inline-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void load();
+              }}
+            >
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search name, email or card number"
+                aria-label="Search users"
+              />
+              <Button type="submit" variant="secondary">
+                Search
+              </Button>
+            </form>
+          </div>
+          {loading && <p className="state">Loading users…</p>}
+          {!loading && users.length === 0 && <EmptyState title="No users match." />}
+          {!loading && users.length > 0 && (
+            <div className="table-wrap">
               <table className="table">
                 <thead>
                   <tr>
@@ -211,50 +223,52 @@ export default function AdminPage() {
                     <th>Role</th>
                     <th>Status</th>
                     <th>Card</th>
-                    <th>Actions</th>
+                    <th className="cell-actions">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {users.map((u) => (
                     <tr key={u.id}>
-                      <td className="muted">{u.id}</td>
+                      <td className="muted num">{u.id}</td>
                       <td>{u.display_name}</td>
                       <td>{u.email}</td>
                       <td>
-                        <span className="badge">{u.role}</span>
+                        <Tag tone="neutral">{u.role}</Tag>
                       </td>
                       <td>
-                        <span className={`badge status-${u.status}`}>{u.status}</span>
+                        <Tag tone={statusTone(u.status)}>{u.status}</Tag>
                       </td>
                       <td className="mono">{u.card_number ?? '—'}</td>
-                      <td className="actions">
-                        {u.role === 'patron' && u.status === 'pending' && (
-                          <button
-                            type="button"
-                            className="button primary"
-                            onClick={() => void act(() => approveUser(u.id), `Approved ${u.email}.`)}
-                          >
-                            Approve
-                          </button>
-                        )}
-                        {isAdmin && u.id !== me?.id && u.status !== 'suspended' && (
-                          <button
-                            type="button"
-                            className="button danger"
-                            onClick={() => void act(() => suspendUser(u.id), `Suspended ${u.email}.`)}
-                          >
-                            Suspend
-                          </button>
-                        )}
-                        {isAdmin && u.status === 'suspended' && (
-                          <button
-                            type="button"
-                            className="button"
-                            onClick={() => void act(() => reinstateUser(u.id), `Reinstated ${u.email}.`)}
-                          >
-                            Reinstate
-                          </button>
-                        )}
+                      <td className="cell-actions">
+                        <div className="actions">
+                          {u.role === 'patron' && u.status === 'pending' && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => void act(() => approveUser(u.id), `Approved ${u.email}.`)}
+                            >
+                              Approve
+                            </Button>
+                          )}
+                          {isAdmin && u.id !== me?.id && u.status !== 'suspended' && (
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              onClick={() => void act(() => suspendUser(u.id), `Suspended ${u.email}.`)}
+                            >
+                              Suspend
+                            </Button>
+                          )}
+                          {isAdmin && u.status === 'suspended' && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => void act(() => reinstateUser(u.id), `Reinstated ${u.email}.`)}
+                            >
+                              Reinstate
+                            </Button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -266,73 +280,117 @@ export default function AdminPage() {
       )}
 
       {tab === 'staff' && isAdmin && (
-        <>
-          <form className="panel form-stack" onSubmit={handleCreateStaff} noValidate>
-            <h2>Add staff account</h2>
-            <p className="hint">Staff accounts are approved immediately and do not need 2FA. Password needs zxcvbn score ≥ 4.</p>
-            <label>
-              Email
-              <input name="email" type="email" required />
-            </label>
-            <label>
-              Display name
-              <input name="display_name" required />
-            </label>
-            <label>
-              Password
-              <input name="password" type="password" required />
-            </label>
-            <div className="actions">
-              <button type="submit" className="button primary">
-                Create staff
-              </button>
-            </div>
-          </form>
-          <div className="panel">
+        <div className="panel panel-bleed">
+          <div className="panel-head">
             <h2>Staff accounts</h2>
-            {staff.length === 0 ? (
-              <p className="muted">No staff accounts yet.</p>
-            ) : (
-              <ul className="list">
-                {staff.map((u) => (
-                  <li key={u.id}>
-                    <span>
-                      {u.display_name} <span className="muted">{u.email}</span>
-                    </span>
-                    <span className={`badge status-${u.status}`}>{u.status}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <Button size="sm" variant="secondary" onClick={() => setShowCreateStaff((open) => !open)}>
+              {showCreateStaff ? 'Close form' : 'Add staff'}
+            </Button>
           </div>
-        </>
+          {showCreateStaff && (
+            <form className="panel-body form-stack" onSubmit={handleCreateStaff} noValidate>
+              <p className="hint">
+                Staff accounts are approved immediately and skip the signup verification step. Password needs zxcvbn score ≥ 4.
+              </p>
+              <label className="field">
+                Email
+                <input name="email" type="email" required />
+              </label>
+              <label className="field">
+                Display name
+                <input name="display_name" required />
+              </label>
+              <label className="field">
+                Password
+                <input name="password" type="password" required />
+              </label>
+              <div className="form-actions">
+                <Button type="submit" variant="primary">
+                  Create staff
+                </Button>
+                <Button variant="ghost" onClick={() => setShowCreateStaff(false)}>
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          )}
+          {staff.length === 0 ? (
+            <p className="panel-body muted">No staff accounts yet.</p>
+          ) : (
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {staff.map((u) => (
+                    <tr key={u.id}>
+                      <td>{u.display_name}</td>
+                      <td>{u.email}</td>
+                      <td>
+                        <Tag tone={statusTone(u.status)}>{u.status}</Tag>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       )}
 
       {tab === 'cache' && (
-        <div className="panel">
-          <h2>Live catalogue cache</h2>
+        <div>
           {cache ? (
             <>
-              <p>
-                Last refresh: <strong>{formatTime(cache.last_refresh)}</strong> · version {cache.version}{' '}
-                {cache.stale ? <span className="badge status-suspended">stale</span> : <span className="badge status-approved">in sync</span>}
-              </p>
-              <p className="muted">
-                SQLite: {cache.db_books} books, {cache.db_edges} co-borrow edges · In memory: {cache.catalog_books} books, {cache.catalog_edges} edges
-              </p>
-              <p className="hint">
-                Refresh rebuilds the Trie, AVL, hash index, inverted index, time-aware co-borrow graph and patron trie from the database.
-              </p>
-              <button type="button" className="button primary" onClick={() => void handleRefresh()}>
-                Refresh catalogue now
-              </button>
+              <div className="stat-grid">
+                <Kpi label="Version" value={cache.version} tone="admin" />
+                <Kpi
+                  label="Sync state"
+                  value={cache.stale ? 'Stale' : 'In sync'}
+                  tone={cache.stale ? 'warn' : 'insights'}
+                  bad={cache.stale}
+                />
+                <Kpi label="DB books" value={cache.db_books.toLocaleString()} tone="insights" />
+                <Kpi label="DB co-borrow edges" value={cache.db_edges.toLocaleString()} tone="insights" />
+                <Kpi label="Memory books" value={cache.catalog_books.toLocaleString()} tone="account" />
+                <Kpi label="Memory edges" value={cache.catalog_edges.toLocaleString()} tone="account" />
+              </div>
+              <div className="panel">
+                <div className="panel-head">
+                  <div>
+                    <h2>Catalogue cache</h2>
+                    <p className="muted small">Last refresh: {formatTime(cache.last_refresh)}</p>
+                  </div>
+                  <Button variant="primary" onClick={() => void handleRefresh()}>
+                    Refresh catalogue
+                  </Button>
+                </div>
+                <p className="hint">
+                  Refresh rebuilds the Trie, AVL, hash index, inverted index, time-aware co-borrow graph and
+                  patron trie from the database.
+                </p>
+              </div>
             </>
           ) : (
-            <p className="muted">{loading ? 'Loading…' : 'Unavailable'}</p>
+            <p className="state">{loading ? 'Loading cache status…' : 'Cache status unavailable.'}</p>
           )}
         </div>
       )}
     </section>
+  );
+}
+
+function Kpi({ label, value, tone, bad }: { label: string; value: number | string; tone: string; bad?: boolean }) {
+  return (
+    <div className={`kpi kpi-${tone}`}>
+      <span className="kpi-label">{label}</span>
+      <span className={bad ? 'kpi-value bad' : 'kpi-value'}>{value}</span>
+    </div>
   );
 }
 

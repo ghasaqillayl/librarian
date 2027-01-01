@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
 import { errorMessage, rangeBooks, type Book } from '../api';
 import BookTable from '../components/BookTable';
+import { Button } from '../components/ui/Button';
+import Notice from '../components/ui/Notice';
+import PageHeader from '../components/ui/PageHeader';
 
 export default function RangePage() {
   const [lo, setLo] = useState('');
@@ -36,48 +38,45 @@ export default function RangePage() {
 
   return (
     <section>
-      <header className="page-header">
-        <div>
-          <h1>Range browse</h1>
-          <p className="muted">Inclusive title range, powered by the AVL tree.</p>
-        </div>
-      </header>
+      <PageHeader title="Title range" subtitle="Inclusive title range from the AVL tree." />
 
-      <form className="panel form-row" onSubmit={handleSubmit} noValidate>
-        <label>
-          From title
-          <input value={lo} onChange={(event) => setLo(event.target.value)} placeholder="dune" />
-        </label>
-        <label>
-          To title
-          <input value={hi} onChange={(event) => setHi(event.target.value)} placeholder="dune z" />
-        </label>
-        <label className="narrow">
-          Limit
-          <input
-            type="number"
-            min={1}
-            value={limit}
-            onChange={(event) => setLimit(event.target.value)}
-            placeholder="optional"
-          />
-        </label>
-        <button type="submit" className="button primary" disabled={loading}>
-          {loading ? 'Searching…' : 'Search range'}
-        </button>
+      <form className="filter-bar" onSubmit={handleSubmit} noValidate>
+        <div className="filter-row">
+          <label className="field">
+            From title
+            <input value={lo} onChange={(event) => setLo(event.target.value)} placeholder="dune" />
+          </label>
+          <label className="field">
+            To title
+            <input value={hi} onChange={(event) => setHi(event.target.value)} placeholder="dune z" />
+          </label>
+          <label className="field field-tiny">
+            Limit
+            <input
+              type="number"
+              min={1}
+              value={limit}
+              onChange={(event) => setLimit(event.target.value)}
+              placeholder="optional"
+            />
+          </label>
+          <div className="filter-actions">
+            <Button type="submit" variant="primary" disabled={loading}>
+              {loading ? 'Searching…' : 'Show range'}
+            </Button>
+          </div>
+        </div>
       </form>
 
-      {error && <p className="state error-text">{error}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
       {loading && <p className="state">Loading…</p>}
-      {!loading && books && books.length === 0 && (
-        <p className="state muted">No books in that range. Try lowercase bounds like “a” to “z”.</p>
-      )}
-      {!loading && books && books.length > 0 && (
+      {!loading && books && (
         <>
-          <p className="muted">
-            {books.length} result{books.length === 1 ? '' : 's'} —{' '}
-            <Link to="/">back to catalogue</Link>
-          </p>
+          {books.length > 0 && (
+            <p className="toolbar-summary">
+              {books.length} result{books.length === 1 ? '' : 's'}
+            </p>
+          )}
           <BookTable books={books} showAuthor />
         </>
       )}

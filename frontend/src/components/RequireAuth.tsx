@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { ButtonLink } from './ui/Button';
+import EmptyState from './ui/EmptyState';
 import type { Role } from '../api';
 
 export default function RequireAuth({
@@ -17,15 +19,16 @@ export default function RequireAuth({
 
   if (roles && !roles.includes(user.role)) {
     return (
-      <section>
-        <div className="empty">
-          <h1>403 — Not authorised</h1>
-          <p>Your account ({user.role}) does not have permission to view this page.</p>
-          <Link to="/" className="button primary">
+      <EmptyState
+        title="403 — Not authorised"
+        action={
+          <ButtonLink to="/catalogue" variant="primary">
             Back to catalogue
-          </Link>
-        </div>
-      </section>
+          </ButtonLink>
+        }
+      >
+        Your account ({user.role}) does not have permission to view this page.
+      </EmptyState>
     );
   }
   return <>{children}</>;

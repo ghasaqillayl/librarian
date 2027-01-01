@@ -15,11 +15,13 @@
 //!   finalized nodes (Dijkstra finalizes in increasing cost order)
 
 use std::cmp::Ordering as CmpOrdering;
-use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 
 use crate::errors::{LibrarianError, Result};
+use crate::structs::queue::Queue;
+use crate::structs::sort::merge_sort_by;
 
 /// One unit of weighted shortest-path distance = one hop on an edge of score 1.
 const DIST_SCALE: u64 = 1000;
@@ -314,7 +316,12 @@ impl CoBorrowGraph {
             }
         }
 
-        found.sort_by_key(|&(id, cost, _)| (cost, std::cmp::Reverse(self.degree(id)), id));
+        merge_sort_by(&mut found, &mut |&(id_a, cost_a, _), &(id_b, cost_b, _)| {
+            cost_a
+                .cmp(&cost_b)
+                .then_with(|| self.degree(id_b).cmp(&self.degree(id_a)))
+                .then_with(|| id_a.cmp(&id_b))
+        });
         found.truncate(limit);
         found
             .into_iter()
@@ -342,12 +349,12 @@ impl CoBorrowGraph {
 
         let mut visited = HashSet::new();
         let mut parent: HashMap<i32, i32> = HashMap::new();
-        let mut queue: VecDeque<i32> = VecDeque::new();
-        queue.push_back(from);
+        let mut queue = Queue::new();
+        queue.push(from);
         visited.insert(from);
 
         let mut found = false;
-        while let Some(node) = queue.pop_front() {
+        while let Some(node) = queue.pop() {
             for &(neighbor, _) in self.neighbors(node) {
                 if !self.adj.contains_key(&neighbor) || !visited.insert(neighbor) {
                     continue;
@@ -357,7 +364,7 @@ impl CoBorrowGraph {
                     found = true;
                     break;
                 }
-                queue.push_back(neighbor);
+                queue.push(neighbor);
             }
             if found {
                 break;

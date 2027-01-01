@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Button, ButtonLink } from '../components/ui/Button';
+import Notice from '../components/ui/Notice';
+import PageHeader from '../components/ui/PageHeader';
+import Tag from '../components/ui/Tag';
 import {
   cancelHold,
   errorMessage,
@@ -73,25 +77,49 @@ export default function MyLibraryPage() {
 
   return (
     <section>
-      <header className="page-header">
-        <div>
-          <h1>My Library</h1>
-          <p className="muted">
+      <PageHeader
+        title="My Library"
+        subtitle={
+          <>
             {user?.display_name} · {user?.email} · card <span className="mono">{user?.card_number ?? '—'}</span>
-          </p>
-        </div>
-      </header>
+          </>
+        }
+      />
 
       {loading && <p className="state">Loading your library…</p>}
-      {error && <p className="state error-text">{error}</p>}
-      {message && <p className="state success-text">{message}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
+      {message && <Notice tone="success">{message}</Notice>}
 
       {!loading && (
         <>
-          <div className="panel">
-            <h2>Active loans ({activeLoans.length})</h2>
+          <div className="stat-grid">
+            <div className="kpi kpi-catalogue">
+              <span className="kpi-label">Active loans</span>
+              <span className="kpi-value">{activeLoans.length}</span>
+            </div>
+            <div className="kpi kpi-insights">
+              <span className="kpi-label">Holds</span>
+              <span className="kpi-value">{holds.length}</span>
+            </div>
+            <div className={unpaid > 0 ? 'kpi kpi-warn' : 'kpi kpi-account'}>
+              <span className="kpi-label">Unpaid fines</span>
+              <span className={unpaid > 0 ? 'kpi-value bad' : 'kpi-value'}>£{unpaid.toFixed(2)}</span>
+            </div>
+          </div>
+
+          <div className="panel panel-bleed">
+            <div className="panel-head">
+              <h2>Active loans ({activeLoans.length})</h2>
+            </div>
             {activeLoans.length === 0 ? (
-              <p className="muted">You have no books checked out. Browse the catalogue to place a hold.</p>
+              <div className="panel-body">
+                <p className="muted">You have no books checked out.</p>
+                <div className="form-actions">
+                  <ButtonLink to="/catalogue" variant="secondary" size="sm">
+                    Browse catalogue
+                  </ButtonLink>
+                </div>
+              </div>
             ) : (
               <div className="table-wrap">
                 <table className="table">
@@ -101,31 +129,39 @@ export default function MyLibraryPage() {
                       <th>Copy</th>
                       <th>Checked out</th>
                       <th>Due</th>
-                      <th>Renewals</th>
-                      <th>Actions</th>
+                      <th className="cell-num">Renewals</th>
+                      <th className="cell-actions">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {activeLoans.map((loan) => (
-                      <tr key={loan.id}>
-                        <td>
-                          <Link to={`/books/${loan.book_id}`}>{loan.book_title}</Link>
+                      <tr key={loan.id} className={loan.overdue ? 'row-overdue' : undefined}>
+                        <td className="cell-book">
+                          <Link to={`/books/${loan.book_id}`} className="book-cell-title">
+                            {loan.book_title}
+                          </Link>
                         </td>
                         <td className="mono">{loan.barcode}</td>
-                        <td>{formatDate(loan.checked_out_at)}</td>
+                        <td className="num">{formatDate(loan.checked_out_at)}</td>
                         <td>
-                          {formatDate(loan.due_at)} {loan.overdue && <span className="badge status-suspended">overdue</span>}
+                          <span className="num">{formatDate(loan.due_at)}</span>
+                          {loan.overdue && (
+                            <>
+                              {' '}
+                              <Tag tone="bad">overdue</Tag>
+                            </>
+                          )}
                         </td>
-                        <td>{loan.renewal_count}</td>
-                        <td>
-                          <button
-                            type="button"
-                            className="button"
+                        <td className="cell-num">{loan.renewal_count}</td>
+                        <td className="cell-actions">
+                          <Button
+                            size="sm"
+                            variant="secondary"
                             disabled={loan.renewal_count >= 2}
                             onClick={() => void handleRenew(loan)}
                           >
                             Renew
-                          </button>
+                          </Button>
                         </td>
                       </tr>
                     ))}
@@ -137,7 +173,7 @@ export default function MyLibraryPage() {
 
           <div className="grid two">
             <div className="panel">
-              <h2>My holds ({holds.length})</h2>
+              <h2 className="section-title">My holds ({holds.length})</h2>
               {holds.length === 0 ? (
                 <p className="muted">No active holds.</p>
               ) : (
@@ -146,15 +182,15 @@ export default function MyLibraryPage() {
                     <li key={hold.id}>
                       <span>
                         <Link to={`/books/${hold.book_id}`}>{hold.book_title}</Link>{' '}
-                        <span className="badge">{hold.status}</span>
-                        {hold.status === 'waiting' && <span className="muted"> position {hold.position}</span>}
+                        <Tag tone={hold.status === 'ready' ? 'ok' : 'warn'}>{hold.status}</Tag>
+                        {hold.status === 'waiting' && <span className="muted small"> position {hold.position}</span>}
                         {hold.expires_at && hold.status === 'ready' && (
-                          <span className="muted"> · pickup by {formatDate(hold.expires_at)}</span>
+                          <span className="muted small"> · pickup by {formatDate(hold.expires_at)}</span>
                         )}
                       </span>
-                      <button type="button" className="button danger" onClick={() => void handleCancelHold(hold)}>
+                      <Button size="sm" variant="danger" onClick={() => void handleCancelHold(hold)}>
                         Cancel
-                      </button>
+                      </Button>
                     </li>
                   ))}
                 </ul>
@@ -162,9 +198,9 @@ export default function MyLibraryPage() {
             </div>
 
             <div className="panel">
-              <h2>My fines</h2>
-              <p className="muted">
-                Unpaid total: <strong>£{unpaid.toFixed(2)}</strong>
+              <h2 className="section-title">My fines</h2>
+              <p className="muted small">
+                Unpaid total: <strong className="num">£{unpaid.toFixed(2)}</strong>
               </p>
               {fines.length === 0 ? (
                 <p className="muted">No fines on your account.</p>
@@ -173,11 +209,11 @@ export default function MyLibraryPage() {
                   {fines.map((fine) => (
                     <li key={fine.id}>
                       <span>
-                        £{fine.amount.toFixed(2)} · {fine.reason} · {formatDate(fine.assessed_at)}
+                        <span className="num">£{fine.amount.toFixed(2)}</span> · {fine.reason} · {formatDate(fine.assessed_at)}
                       </span>
-                      <span className={`badge status-${fine.status === 'unpaid' ? 'suspended' : 'approved'}`}>
+                      <Tag tone={fine.status === 'paid' ? 'ok' : fine.status === 'waived' ? 'neutral' : 'bad'}>
                         {fine.status}
-                      </span>
+                      </Tag>
                     </li>
                   ))}
                 </ul>
@@ -186,7 +222,7 @@ export default function MyLibraryPage() {
           </div>
 
           <div className="panel">
-            <h2>Loan history ({history.length})</h2>
+            <h2 className="section-title">Loan history ({history.length})</h2>
             {history.length === 0 ? (
               <p className="muted">No returned loans yet.</p>
             ) : (
@@ -196,7 +232,7 @@ export default function MyLibraryPage() {
                     <span>
                       <Link to={`/books/${loan.book_id}`}>{loan.book_title}</Link>
                     </span>
-                    <span className="muted">
+                    <span className="muted small num">
                       {formatDate(loan.checked_out_at)} → {formatDate(loan.returned_at)}
                     </span>
                   </li>

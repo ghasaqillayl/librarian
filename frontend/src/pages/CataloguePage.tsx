@@ -1,17 +1,32 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import Cover from '../components/Cover';
+import { Button, ButtonLink } from '../components/ui/Button';
+import EmptyState from '../components/ui/EmptyState';
+import Notice from '../components/ui/Notice';
+import PageHeader from '../components/ui/PageHeader';
+import Pagination from '../components/ui/Pagination';
+import Tag from '../components/ui/Tag';
 import {
   errorMessage,
   getFacets,
   listBooks,
-  refreshCache,
   type BookListResponse,
   type Facets,
 } from '../api';
 import { useAuth } from '../context/AuthContext';
 
 const PAGE_SIZE = 20;
+
+const EMPTY_FORM = {
+  q: '',
+  author: '',
+  genre: '',
+  language: '',
+  yearFrom: '',
+  yearTo: '',
+  available: false,
+};
 
 export default function CataloguePage() {
   const { isStaff } = useAuth();
@@ -20,7 +35,6 @@ export default function CataloguePage() {
   const [data, setData] = useState<BookListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [refreshMessage, setRefreshMessage] = useState<string | null>(null);
 
   const q = searchParams.get('q') ?? '';
   const author = searchParams.get('author') ?? '';
@@ -77,12 +91,12 @@ export default function CataloguePage() {
   function applyParams(next: Record<string, string | undefined>, keepOffset = false) {
     const params = new URLSearchParams();
     const merged: Record<string, string | undefined> = {
-      q,
-      author,
-      genre,
-      language,
-      year_from: yearFrom,
-      year_to: yearTo,
+      q: q || undefined,
+      author: author || undefined,
+      genre: genre || undefined,
+      language: language || undefined,
+      year_from: yearFrom || undefined,
+      year_to: yearTo || undefined,
       available: available ? 'true' : undefined,
       sort: sort || undefined,
       ...next,
@@ -107,25 +121,39 @@ export default function CataloguePage() {
     });
   }
 
-  async function handleRefresh() {
-    setRefreshMessage(null);
-    try {
-      const status = await refreshCache();
-      setRefreshMessage(`Catalogue refreshed (version ${status.version}).`);
-      getFacets()
-        .then(setFacets)
-        .catch(() => undefined);
-      // Trigger a reload of the current page.
-      applyParams({}, true);
-    } catch (err) {
-      setRefreshMessage(errorMessage(err));
-    }
+  function clearAll() {
+    setForm(EMPTY_FORM);
+    applyParams({
+      q: undefined,
+      author: undefined,
+      genre: undefined,
+      language: undefined,
+      year_from: undefined,
+      year_to: undefined,
+      available: undefined,
+    });
   }
 
   const activeFilterCount = useMemo(
     () => [q, author, genre, language, yearFrom, yearTo].filter(Boolean).length + (available ? 1 : 0),
     [q, author, genre, language, yearFrom, yearTo, available],
   );
+
+  const chips: { key: string; label: string; clear: () => void }[] = [];
+  if (q) chips.push({ key: 'q', label: `Search: “${q}”`, clear: () => applyParams({ q: undefined }) });
+  if (author) chips.push({ key: 'author', label: `Author: ${author}`, clear: () => applyParams({ author: undefined }) });
+  if (genre) chips.push({ key: 'genre', label: `Genre: ${genre}`, clear: () => applyParams({ genre: undefined }) });
+  if (language)
+    chips.push({ key: 'language', label: `Language: ${language}`, clear: () => applyParams({ language: undefined }) });
+  if (yearFrom || yearTo) {
+    chips.push({
+      key: 'year',
+      label: `Year: ${yearFrom || '…'}–${yearTo || '…'}`,
+      clear: () => applyParams({ year_from: undefined, year_to: undefined }),
+    });
+  }
+  if (available)
+    chips.push({ key: 'available', label: 'Available only', clear: () => applyParams({ available: undefined }) });
 
   const total = data?.total ?? 0;
   const hasPrev = offset > 0;
@@ -135,30 +163,27 @@ export default function CataloguePage() {
 
   return (
     <section>
-      <header className="page-header">
-        <div>
-          <h1>Catalogue</h1>
-          <p className="muted">
-            {data ? `${total.toLocaleString()} book${total === 1 ? '' : 's'}` : 'Browse the library'}
-            {activeFilterCount > 0 ? ` · ${activeFilterCount} filter${activeFilterCount === 1 ? '' : 's'} active` : ''}
-          </p>
-        </div>
-        <div className="actions">
-          {isStaff && (
-            <button type="button" className="button" onClick={() => void handleRefresh()}>
-              Refresh catalogue
-            </button>
-          )}
-          <Link to="/add" className="button">
-            Add book
-          </Link>
-        </div>
-      </header>
-      {refreshMessage && <p className="muted">{refreshMessage}</p>}
+      <PageHeader
+        title="Catalogue"
+        subtitle={
+          data
+            ? `${total.toLocaleString()} book${total === 1 ? '' : 's'}${
+                activeFilterCount > 0 ? ` · ${activeFilterCount} filter${activeFilterCount === 1 ? '' : 's'} active` : ''
+              }`
+            : 'Browse the library'
+        }
+        actions={
+          isStaff ? (
+            <ButtonLink to="/add" variant="primary">
+              Add book
+            </ButtonLink>
+          ) : undefined
+        }
+      />
 
-      <form className="panel" onSubmit={handleSubmit}>
-        <div className="form-row">
-          <label className="grow">
+      <form className="filter-bar" onSubmit={handleSubmit}>
+        <div className="filter-row">
+          <label className="field field-grow">
             Search
             <input
               value={form.q}
@@ -166,15 +191,7 @@ export default function CataloguePage() {
               placeholder="Title, author or subject keywords"
             />
           </label>
-          <label>
-            Author
-            <input
-              value={form.author}
-              onChange={(e) => setForm({ ...form, author: e.target.value })}
-              placeholder="Any author name"
-            />
-          </label>
-          <label className="narrow">
+          <label className="field field-narrow">
             Genre
             <select value={form.genre} onChange={(e) => setForm({ ...form, genre: e.target.value })}>
               <option value="">All genres</option>
@@ -185,7 +202,7 @@ export default function CataloguePage() {
               ))}
             </select>
           </label>
-          <label className="narrow">
+          <label className="field field-narrow">
             Language
             <select value={form.language} onChange={(e) => setForm({ ...form, language: e.target.value })}>
               <option value="">All languages</option>
@@ -196,58 +213,7 @@ export default function CataloguePage() {
               ))}
             </select>
           </label>
-          <label className="tiny">
-            Year from
-            <input
-              type="number"
-              value={form.yearFrom}
-              onChange={(e) => setForm({ ...form, yearFrom: e.target.value })}
-              placeholder={facets?.year_min ? String(facets.year_min) : '1900'}
-            />
-          </label>
-          <label className="tiny">
-            Year to
-            <input
-              type="number"
-              value={form.yearTo}
-              onChange={(e) => setForm({ ...form, yearTo: e.target.value })}
-              placeholder={facets?.year_max ? String(facets.year_max) : '2026'}
-            />
-          </label>
-        </div>
-        <div className="form-row" style={{ marginTop: '0.75rem', alignItems: 'center' }}>
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={form.available}
-              onChange={(e) => setForm({ ...form, available: e.target.checked })}
-            />
-            Available copies only
-          </label>
-          <div className="actions">
-            <button type="submit" className="button primary">
-              Apply filters
-            </button>
-            <button
-              type="button"
-              className="button"
-              onClick={() => {
-                setForm({ q: '', author: '', genre: '', language: '', yearFrom: '', yearTo: '', available: false });
-                applyParams({
-                  q: '',
-                  author: '',
-                  genre: '',
-                  language: '',
-                  year_from: '',
-                  year_to: '',
-                  available: '',
-                });
-              }}
-            >
-              Clear
-            </button>
-          </div>
-          <label className="narrow" style={{ marginLeft: 'auto' }}>
+          <label className="field field-narrow">
             Sort
             <select value={sort} onChange={(e) => applyParams({ sort: e.target.value || undefined })}>
               <option value="">{q ? 'Relevance' : 'Title'}</option>
@@ -259,65 +225,139 @@ export default function CataloguePage() {
             </select>
           </label>
         </div>
+        <div className="filter-row">
+          <label className="field">
+            Author
+            <input
+              value={form.author}
+              onChange={(e) => setForm({ ...form, author: e.target.value })}
+              placeholder="Any author name"
+            />
+          </label>
+          <label className="field field-tiny">
+            Year from
+            <input
+              type="number"
+              value={form.yearFrom}
+              onChange={(e) => setForm({ ...form, yearFrom: e.target.value })}
+              placeholder={facets?.year_min ? String(facets.year_min) : '1900'}
+            />
+          </label>
+          <label className="field field-tiny">
+            Year to
+            <input
+              type="number"
+              value={form.yearTo}
+              onChange={(e) => setForm({ ...form, yearTo: e.target.value })}
+              placeholder={facets?.year_max ? String(facets.year_max) : '2026'}
+            />
+          </label>
+          <label className="checkbox-field">
+            <input
+              type="checkbox"
+              checked={form.available}
+              onChange={(e) => setForm({ ...form, available: e.target.checked })}
+            />
+            Available only
+          </label>
+          <div className="filter-actions">
+            <Button type="submit" variant="secondary">
+              Apply
+            </Button>
+            <Button variant="ghost" onClick={clearAll}>
+              Clear
+            </Button>
+          </div>
+        </div>
+        {chips.length > 0 && (
+          <div className="filter-chips">
+            <span className="filter-chips-label">Active</span>
+            {chips.map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                className="filter-chip"
+                aria-label={`Remove filter ${chip.label}`}
+                onClick={chip.clear}
+              >
+                {chip.label}
+                <span className="x" aria-hidden="true">
+                  ×
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
       </form>
 
+      {error && <Notice tone="error">Could not load catalogue: {error}</Notice>}
       {loading && <p className="state">Loading catalogue…</p>}
-      {error && <p className="state error-text">Could not load catalogue: {error}</p>}
 
-      {!loading && !error && data && (
+      {!loading && data && (
         <>
           {data.items.length === 0 ? (
-            <div className="empty">
-              <p>No books match your filters.</p>
-              <button type="button" className="button" onClick={() => applyParams({ q: '', author: '', genre: '', language: '', year_from: '', year_to: '', available: '' })}>
-                Clear filters
-              </button>
-            </div>
+            <EmptyState
+              title="No books match your filters."
+              action={
+                <Button variant="secondary" onClick={clearAll}>
+                  Clear filters
+                </Button>
+              }
+            />
           ) : (
             <div className="table-wrap">
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Cover</th>
-                    <th>Title</th>
-                    <th>Author</th>
-                    <th>Year</th>
+                    <th>Book</th>
+                    <th className="cell-num">Year</th>
                     <th>Lang</th>
-                    <th>Genre</th>
+                    <th>Genres</th>
                     <th>Availability</th>
                   </tr>
                 </thead>
                 <tbody>
                   {data.items.map((book) => (
                     <tr key={book.id}>
-                      <td>
-                        <Cover coverId={book.cover_id} alt={`Cover of ${book.title}`} />
-                      </td>
-                      <td className="title-cell">
-                        <Link to={`/books/${book.id}`}>{book.title}</Link>
-                        <div className="muted small mono">{book.isbn}</div>
-                      </td>
-                      <td>{book.author}</td>
-                      <td>{book.publish_year ?? '—'}</td>
-                      <td>{book.language ?? '—'}</td>
-                      <td>
-                        <div className="chips">
-                          {book.genres.slice(0, 2).map((g) => (
-                            <span key={g} className="badge">
-                              {g}
+                      <td className="cell-book">
+                        <div className="book-cell">
+                          <Cover coverId={book.cover_id} alt={`Cover of ${book.title}`} title={book.title} />
+                          <div className="book-cell-text">
+                            <Link to={`/books/${book.id}`} className="book-cell-title">
+                              {book.title}
+                            </Link>
+                            <span className="book-cell-meta">
+                              {book.author} · <span className="mono">{book.isbn}</span>
                             </span>
-                          ))}
+                          </div>
                         </div>
+                      </td>
+                      <td className="cell-num">{book.publish_year ?? '—'}</td>
+                      <td>{book.language ?? '—'}</td>
+                      <td className="wrap">
+                        {book.genres.length === 0 ? (
+                          <span className="muted">—</span>
+                        ) : (
+                          <div className="chips">
+                            {book.genres.slice(0, 2).map((g) => (
+                              <span key={g} className="chip">
+                                {g}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </td>
                       <td>
                         {book.total_copies === 0 ? (
-                          <span className="muted small">No copies</span>
+                          <Tag tone="neutral">No copies</Tag>
                         ) : book.available_copies > 0 ? (
-                          <span className="badge status-approved">
+                          <Tag tone="ok">
                             {book.available_copies}/{book.total_copies} available
-                          </span>
+                          </Tag>
                         ) : (
-                          <span className="badge status-suspended">0/{book.total_copies} available</span>
+                          <Tag tone="bad">
+                            0/{book.total_copies} available
+                          </Tag>
                         )}
                       </td>
                     </tr>
@@ -327,27 +367,17 @@ export default function CataloguePage() {
             </div>
           )}
 
-          <div className="pagination">
-            <button
-              type="button"
-              className="button"
-              disabled={!hasPrev}
-              onClick={() => applyParams({ offset: offset - PAGE_SIZE > 0 ? String(offset - PAGE_SIZE) : undefined })}
-            >
-              Previous
-            </button>
-            <span className="muted">
-              Page {page} of {pages} · showing {data.items.length === 0 ? 0 : offset + 1}–{offset + data.items.length} of {total}
-            </span>
-            <button
-              type="button"
-              className="button"
-              disabled={!hasNext}
-              onClick={() => applyParams({ offset: String(offset + PAGE_SIZE) })}
-            >
-              Next
-            </button>
-          </div>
+          <Pagination
+            offset={offset}
+            count={data.items.length}
+            total={total}
+            page={page}
+            pages={pages}
+            hasPrev={hasPrev}
+            hasNext={hasNext}
+            onPrev={() => applyParams({ offset: offset - PAGE_SIZE > 0 ? String(offset - PAGE_SIZE) : undefined })}
+            onNext={() => applyParams({ offset: String(offset + PAGE_SIZE) })}
+          />
         </>
       )}
     </section>

@@ -24,9 +24,9 @@ pub enum AppError {
     AccountPending,
     AccountRejected,
     AccountSuspended,
-    Invalid2fa,
-    TwoFaExpired,
-    TwoFaCooldown,
+    InvalidVerificationCode,
+    VerificationExpired,
+    VerificationCooldown,
     EmailTaken,
     UserNotFound(i32),
     WeakPassword {
@@ -57,9 +57,9 @@ impl AppError {
             Self::AccountPending => "account_pending",
             Self::AccountRejected => "account_rejected",
             Self::AccountSuspended => "account_suspended",
-            Self::Invalid2fa => "invalid_2fa",
-            Self::TwoFaExpired => "2fa_expired",
-            Self::TwoFaCooldown => "2fa_cooldown",
+        Self::InvalidVerificationCode => "invalid_verification_code",
+        Self::VerificationExpired => "verification_code_expired",
+        Self::VerificationCooldown => "verification_cooldown",
             Self::EmailTaken => "email_taken",
             Self::UserNotFound(_) => "user_not_found",
             Self::WeakPassword { .. } => "weak_password",
@@ -77,7 +77,10 @@ impl AppError {
             | Self::UserNotFound(_) | Self::Circulation(CirculationError::NotFound(..)) => {
                 StatusCode::NOT_FOUND
             }
-            Self::InvalidInput(_) | Self::SelfLoop(_) | Self::Invalid2fa | Self::TwoFaExpired
+            Self::InvalidInput(_)
+        | Self::SelfLoop(_)
+        | Self::InvalidVerificationCode
+        | Self::VerificationExpired
             | Self::WeakPassword { .. } | Self::Circulation(CirculationError::Invalid(_)) => {
                 StatusCode::BAD_REQUEST
             }
@@ -86,7 +89,7 @@ impl AppError {
             Self::Unauthorized | Self::InvalidCredentials => StatusCode::UNAUTHORIZED,
             Self::Forbidden(_) | Self::AccountPending | Self::AccountRejected
             | Self::AccountSuspended => StatusCode::FORBIDDEN,
-            Self::TwoFaCooldown | Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
+            Self::VerificationCooldown | Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -149,9 +152,9 @@ impl IntoResponse for AppError {
             Self::AccountPending => "account is awaiting admin/staff approval".to_string(),
             Self::AccountRejected => "account was rejected".to_string(),
             Self::AccountSuspended => "account is suspended".to_string(),
-            Self::Invalid2fa => "invalid 2FA code".to_string(),
-            Self::TwoFaExpired => "2FA code expired; request a new one".to_string(),
-            Self::TwoFaCooldown => "please wait before requesting another code".to_string(),
+        Self::InvalidVerificationCode => "invalid signup verification code".to_string(),
+        Self::VerificationExpired => "signup verification code expired; request a new one".to_string(),
+        Self::VerificationCooldown => "please wait before requesting another code".to_string(),
             Self::EmailTaken => "email is already registered".to_string(),
             Self::UserNotFound(id) => format!("user {id} not found"),
             Self::WeakPassword { reason, .. } => reason.clone(),

@@ -55,6 +55,19 @@ async fn book_dto(state: &AppState, book: &crate::catalog::Book) -> BookDto {
     dto
 }
 
+/// Fill copy counts for a whole page in one query instead of one query per book.
+async fn apply_copy_counts(state: &AppState, items: &mut [BookDto]) -> Result<(), AppError> {
+    let ids: Vec<i32> = items.iter().map(|book| book.id).collect();
+    let counts = db::copy_counts_for_books(&state.pool, &ids).await?;
+    for item in items {
+        if let Some(&(available, total)) = counts.get(&item.id) {
+            item.available_copies = available;
+            item.total_copies = total;
+        }
+    }
+    Ok(())
+}
+
 async fn list_books(
     State(state): State<SharedState>,
     Query(query): Query<ListQuery>,
@@ -90,28 +103,37 @@ async fn list_books(
 
     match sort {
         Some("title") => {
-            let catalog = state.catalog.read().await;
-            let mut items = Vec::with_capacity(limit);
-            for book in catalog.list_by_title(offset as usize, limit) {
-                items.push(book_dto(&state, book).await);
-            }
+            let (mut items, total) = {
+                let catalog = state.catalog.read().await;
+                let items: Vec<BookDto> = catalog
+                    .list_by_title(offset as usize, limit)
+                    .into_iter()
+                    .map(BookDto::from)
+                    .collect();
+                (items, catalog.book_count())
+            };
+            apply_copy_counts(&state, &mut items).await?;
             Ok(Json(BookListResponse {
                 items,
-                total: catalog.book_count(),
+                total,
                 offset,
                 limit,
             }))
         }
         _ => {
             let rows = db::list_books_page(&state.pool, offset, limit as u32).await?;
-            let mut items = Vec::with_capacity(rows.len());
-            for row in rows {
-                if let Ok(Some(details)) = db::load_book_details(&state.pool, row.0).await {
-                    items.push(BookDto::from(details));
-                } else {
-                    items.push(BookDto::from(row));
-                }
-            }
+            let mut items: Vec<BookDto> = {
+                let catalog = state.catalog.read().await;
+                rows.into_iter()
+                    .map(|(id, isbn, title, author)| {
+                        catalog
+                            .book(id)
+                            .map(BookDto::from)
+                            .unwrap_or_else(|| BookDto::from((id, isbn, title, author)))
+                    })
+                    .collect()
+            };
+            apply_copy_counts(&state, &mut items).await?;
             let total = db::total_books(&state.pool).await?;
             Ok(Json(BookListResponse {
                 items,

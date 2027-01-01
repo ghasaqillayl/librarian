@@ -1,0 +1,55 @@
+/* Page-specific rules only. Shared styling lives in components.css. */
+
+/* ---- Analytics timeseries ---- */
+
+.chart-wrap {
+  overflow-x: auto;
+}
+
+.chart {
+  display: block;
+  width: 100%;
+  min-width: 480px;
+  height: auto;
+}
+
+.chart-axis {
+  stroke: var(--line);
+}
+
+.chart-checkouts {
+  stroke: var(--chart-1);
+  fill: none;
+}
+
+.chart-returns {
+  stroke: var(--chart-4);
+  fill: none;
+}
+
+.chart-legend-checkouts {
+  fill: var(--chart-1);
+}
+
+.chart-legend-returns {
+  fill: var(--chart-4);
+}
+
+.chart-tick {
+  fill: var(--muted);
+  font-size: 10px;
+}
+
+/* ---- Circulation checkout ---- */
+
+.checkout-patron {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* ---- Stats sections ---- */
+
+.stats-section {
+  margin-bottom: 6px;
+}

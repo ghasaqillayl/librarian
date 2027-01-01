@@ -1,12 +1,24 @@
-import { Link } from 'react-router-dom';
+import { ButtonLink } from '../components/ui/Button';
+import EmptyState from '../components/ui/EmptyState';
 
 export default function NotFoundPage() {
   return (
     <section>
-      <h1>Page not found</h1>
-      <p className="muted">
-        That page does not exist. <Link to="/">Back to the catalogue</Link>
-      </p>
+      <EmptyState
+        title="Page not found"
+        action={
+          <div className="actions">
+            <ButtonLink to="/catalogue" variant="primary">
+              Back to catalogue
+            </ButtonLink>
+            <ButtonLink to="/" variant="secondary">
+              Home
+            </ButtonLink>
+          </div>
+        }
+      >
+        That page does not exist.
+      </EmptyState>
     </section>
   );
 }

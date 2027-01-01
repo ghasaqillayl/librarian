@@ -8,6 +8,7 @@ pub mod dto;
 pub mod error;
 pub mod extractors;
 pub mod routes;
+pub mod state;
 
 use std::error::Error;
 use std::sync::Arc;
@@ -29,6 +30,7 @@ use crate::circulation;
 use crate::db;
 
 pub const DEFAULT_BIND: &str = "127.0.0.1:3000";
+
 const CAPACITY: usize = 10_000;
 
 pub type BoxError = Box<dyn Error + Send + Sync>;
@@ -63,16 +65,22 @@ fn cors_layer() -> CorsLayer {
         .max_age(Duration::from_secs(600))
 }
 
-/// Start the HTTP server on `bind` (for example `127.0.0.1:3000`).
-pub async fn serve(bind: &str) -> Result<(), BoxError> {
-    init_tracing();
-    let state = build_state().await?;
+/// Auth rate limit: 10 attempts in a burst, then one token every 90 seconds,
+/// i.e. a sustained budget of 10 attempts per 15 minutes per IP.
+pub const AUTH_RATE_BURST: u32 = 10;
+pub const AUTH_RATE_PERIOD: Duration = Duration::from_secs(15 * 60 / AUTH_RATE_BURST as u64);
 
-    // IP-keyed token bucket on auth routes: 10 attempts / ~15 min.
+/// Build the complete router (API + auth + rate limiting + CORS/trace).
+/// Exposed so integration tests exercise the same stack as `serve`.
+pub fn build_router(state: Arc<AppState>) -> axum::Router {
     let mut builder = GovernorConfigBuilder::default();
-    builder.per_second(90).burst_size(10);
+    builder
+        .period(AUTH_RATE_PERIOD)
+        .burst_size(AUTH_RATE_BURST);
     let governor_conf = builder.finish().expect("valid governor config");
-    let auth_router = auth_routes::router().layer(GovernorLayer::new(governor_conf).error_handler(
+    // Only credential/code-consuming auth routes are limited; /me and
+    // /password-strength are called frequently by normal browsing and signup.
+    let auth_limited = auth_routes::rate_limited_router().layer(GovernorLayer::new(governor_conf).error_handler(
         |err| -> Response {
             let (status, code, message) = match err {
                 tower_governor::GovernorError::TooManyRequests { .. } => (
@@ -94,12 +102,20 @@ pub async fn serve(bind: &str) -> Result<(), BoxError> {
         },
     ));
 
-    let app = routes::router(state.clone())
-        .merge(auth_router.with_state(state.clone()))
+    routes::router(state.clone())
+        .merge(auth_limited.with_state(state.clone()))
+        .merge(auth_routes::session_router().with_state(state))
         .layer(cors_layer())
-        .layer(TraceLayer::new_for_http());
+        .layer(TraceLayer::new_for_http())
+}
 
-    // Hourly background cleaner: expired sessions, 2FA codes and stale holds.
+/// Start the HTTP server on `bind` (for example `127.0.0.1:3000`).
+pub async fn serve(bind: &str) -> Result<(), BoxError> {
+    init_tracing();
+    let state = build_state().await?;
+    let app = build_router(state.clone());
+
+    // Hourly background cleaner: expired sessions, signup verification codes and stale holds.
     let cleaner_state = state.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(3600));

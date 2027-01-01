@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { Button } from '../components/ui/Button';
+import EmptyState from '../components/ui/EmptyState';
+import Notice from '../components/ui/Notice';
+import PageHeader from '../components/ui/PageHeader';
+import Pagination from '../components/ui/Pagination';
 import {
   createCopy,
   errorMessage,
@@ -83,6 +88,7 @@ export default function CopiesPage() {
       setNewBookId('');
       setNewBarcode('');
       setNewShelf('');
+      setShowAdd(false);
       await load();
     } catch (err) {
       setError(errorMessage(err));
@@ -91,36 +97,38 @@ export default function CopiesPage() {
 
   const hasPrev = offset > 0;
   const hasNext = offset + PAGE_SIZE < total;
+  const page = Math.floor(offset / PAGE_SIZE) + 1;
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
     <section>
-      <header className="page-header">
-        <div>
-          <h1>Copies inventory</h1>
-          <p className="muted">Real-time physical inventory: availability, shelf, condition and status.</p>
-        </div>
-        <button type="button" className="button primary" onClick={() => setShowAdd((v) => !v)}>
-          {showAdd ? 'Close add form' : 'Add copy'}
-        </button>
-      </header>
+      <PageHeader
+        title="Copies"
+        subtitle="Physical inventory: availability, shelf, condition and status."
+        actions={
+          <Button variant={showAdd ? 'secondary' : 'primary'} onClick={() => setShowAdd((v) => !v)}>
+            {showAdd ? 'Close form' : 'Add copy'}
+          </Button>
+        }
+      />
 
       {showAdd && (
-        <form className="panel form-stack" onSubmit={handleAdd} noValidate>
-          <h2>Add a physical copy</h2>
-          <div className="form-row">
-            <label>
+        <form className="panel" onSubmit={handleAdd} noValidate>
+          <h2 className="section-title">Add a physical copy</h2>
+          <div className="filter-row">
+            <label className="field">
               Book id
               <input value={newBookId} onChange={(e) => setNewBookId(e.target.value)} inputMode="numeric" required />
             </label>
-            <label>
+            <label className="field">
               Barcode
               <input value={newBarcode} onChange={(e) => setNewBarcode(e.target.value)} required />
             </label>
-            <label>
+            <label className="field">
               Shelf
               <input value={newShelf} onChange={(e) => setNewShelf(e.target.value)} required />
             </label>
-            <label>
+            <label className="field field-narrow">
               Condition
               <select value={newCondition} onChange={(e) => setNewCondition(e.target.value)}>
                 {CONDITIONS.map((c) => (
@@ -130,18 +138,21 @@ export default function CopiesPage() {
                 ))}
               </select>
             </label>
-          </div>
-          <div className="actions">
-            <button type="submit" className="button primary">
-              Save copy
-            </button>
+            <div className="filter-actions">
+              <Button type="submit" variant="primary">
+                Save copy
+              </Button>
+              <Button variant="ghost" onClick={() => setShowAdd(false)}>
+                Cancel
+              </Button>
+            </div>
           </div>
         </form>
       )}
 
-      <div className="panel">
-        <div className="form-row">
-          <label>
+      <div className="filter-bar">
+        <div className="filter-row">
+          <label className="field field-grow">
             Search
             <input
               value={query}
@@ -152,7 +163,7 @@ export default function CopiesPage() {
               placeholder="Barcode, title, author or shelf"
             />
           </label>
-          <label className="narrow">
+          <label className="field field-narrow">
             Status
             <select
               value={status}
@@ -169,7 +180,7 @@ export default function CopiesPage() {
               ))}
             </select>
           </label>
-          <label className="narrow">
+          <label className="field field-narrow">
             Condition
             <select
               value={condition}
@@ -186,7 +197,7 @@ export default function CopiesPage() {
               ))}
             </select>
           </label>
-          <label className="checkbox-label">
+          <label className="checkbox-field">
             <input
               type="checkbox"
               checked={onlyAvailable}
@@ -200,77 +211,82 @@ export default function CopiesPage() {
         </div>
       </div>
 
-      {error && <p className="state error-text">{error}</p>}
-      {message && <p className="state success-text">{message}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
+      {message && <Notice tone="success">{message}</Notice>}
 
-      <div className="table-wrap">
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Copy</th>
-              <th>Book</th>
-              <th>Barcode</th>
-              <th>Shelf</th>
-              <th>Condition</th>
-              <th>Status</th>
-              <th>Active loan</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((copy) => (
-              <tr key={copy.id}>
-                <td className="muted">{copy.id}</td>
-                <td>
-                  <Link to={`/books/${copy.book_id}`}>{copy.book_title}</Link>
-                  <div className="muted small">{copy.book_author}</div>
-                </td>
-                <td className="mono">{copy.barcode}</td>
-                <td>{copy.shelf}</td>
-                <td>
-                  <select
-                    value={copy.condition}
-                    onChange={(e) => void handleUpdate(copy, { condition: e.target.value })}
-                    aria-label={`Condition of copy ${copy.barcode}`}
-                  >
-                    {CONDITIONS.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </td>
-                <td>
-                  <select
-                    value={copy.status}
-                    onChange={(e) => void handleUpdate(copy, { status: e.target.value })}
-                    aria-label={`Status of copy ${copy.barcode}`}
-                  >
-                    {STATUSES.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
-                </td>
-                <td>{copy.active_loan_id ? `#${copy.active_loan_id}` : '—'}</td>
+      {!loading && items.length === 0 ? (
+        <EmptyState title="No copies match these filters." />
+      ) : (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Copy</th>
+                <th>Book</th>
+                <th>Barcode</th>
+                <th>Shelf</th>
+                <th>Condition</th>
+                <th>Status</th>
+                <th>Active loan</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-        {!loading && items.length === 0 && <p className="state muted">No copies match these filters.</p>}
-      </div>
+            </thead>
+            <tbody>
+              {items.map((copy) => (
+                <tr key={copy.id}>
+                  <td className="muted num">{copy.id}</td>
+                  <td className="cell-book">
+                    <Link to={`/books/${copy.book_id}`} className="book-cell-title">
+                      {copy.book_title}
+                    </Link>
+                    <div className="muted small">{copy.book_author}</div>
+                  </td>
+                  <td className="mono">{copy.barcode}</td>
+                  <td>{copy.shelf}</td>
+                  <td>
+                    <select
+                      value={copy.condition}
+                      onChange={(e) => void handleUpdate(copy, { condition: e.target.value })}
+                      aria-label={`Condition of copy ${copy.barcode}`}
+                    >
+                      {CONDITIONS.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <select
+                      value={copy.status}
+                      onChange={(e) => void handleUpdate(copy, { status: e.target.value })}
+                      aria-label={`Status of copy ${copy.barcode}`}
+                    >
+                      {STATUSES.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>{copy.active_loan_id ? `#${copy.active_loan_id}` : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
-      <div className="pagination">
-        <button type="button" className="button" disabled={!hasPrev} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>
-          Previous
-        </button>
-        <span className="muted">
-          {items.length === 0 ? 0 : offset + 1}–{offset + items.length} of {total}
-        </span>
-        <button type="button" className="button" disabled={!hasNext} onClick={() => setOffset(offset + PAGE_SIZE)}>
-          Next
-        </button>
-      </div>
+      <Pagination
+        offset={offset}
+        count={items.length}
+        total={total}
+        page={page}
+        pages={pages}
+        hasPrev={hasPrev}
+        hasNext={hasNext}
+        onPrev={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+        onNext={() => setOffset(offset + PAGE_SIZE)}
+      />
     </section>
   );
 }

@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { errorMessage, login, type User } from '../api';
 import { useAuth } from '../context/AuthContext';
+import { Button } from '../components/ui/Button';
+import Notice from '../components/ui/Notice';
 
 export default function LoginPage() {
   const navigate = useNavigate();
-  const location = useLocation();
   const { setUser } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -19,7 +20,7 @@ export default function LoginPage() {
     try {
       const user: User = await login(email.trim(), password);
       setUser(user);
-      void navigate('/');
+      void navigate('/catalogue');
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -28,15 +29,11 @@ export default function LoginPage() {
   }
 
   return (
-    <section>
-      <header className="page-header">
-        <div>
-          <h1>Login</h1>
-          <p className="muted">Sign in with your library account.</p>
-        </div>
-      </header>
-      <form className="panel form-stack" onSubmit={handleSubmit} noValidate>
-        <label>
+    <>
+      <h1>Log in</h1>
+      <p className="page-subtitle">Sign in with your library account.</p>
+      <form className="form-stack" onSubmit={handleSubmit} noValidate>
+        <label className="field">
           Email
           <input
             type="email"
@@ -46,7 +43,7 @@ export default function LoginPage() {
             required
           />
         </label>
-        <label>
+        <label className="field">
           Password
           <input
             type="password"
@@ -56,17 +53,16 @@ export default function LoginPage() {
             required
           />
         </label>
-        {error && <p className="error-text">{error}</p>}
-        <div className="actions">
-          <button type="submit" className="button primary" disabled={submitting}>
+        {error && <Notice tone="error">{error}</Notice>}
+        <div className="form-actions">
+          <Button type="submit" variant="primary" disabled={submitting}>
             {submitting ? 'Signing in…' : 'Sign in'}
-          </button>
-          <Link to="/signup" className="button">
-            Create an account
-          </Link>
+          </Button>
         </div>
-        {location.state ? null : null}
       </form>
-    </section>
+      <p className="auth-footer">
+        New patron? <Link to="/signup">Create an account</Link>
+      </p>
+    </>
   );
 }

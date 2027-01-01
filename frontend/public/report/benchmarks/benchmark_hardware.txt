@@ -1,0 +1,1 @@
+windows/x86_64 | 12 logical CPUs | CPU: Intel(R) Core(TM) i7-9850H CPU @ 2.60GHz | RAM: 31.8 GB | rustc 1.98.0 (88d9e12ae 2026-08-18)

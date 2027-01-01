@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import Notice from '../components/ui/Notice';
+import PageHeader from '../components/ui/PageHeader';
+import Tag from '../components/ui/Tag';
 import { errorMessage, getAnalytics, getRecentCoborrows, type Analytics, type RecentCoborrow } from '../api';
+
+const RANGES = [30, 90, 365];
 
 export default function AnalyticsPage() {
   const [days, setDays] = useState(30);
@@ -32,38 +37,54 @@ export default function AnalyticsPage() {
 
   return (
     <section>
-      <header className="page-header">
-        <div>
-          <h1>Analytics</h1>
-          <p className="muted">Circulation, inventory and patron activity from live SQLite data.</p>
-        </div>
-        <div className="actions">
-          {[30, 90, 365].map((d) => (
-            <button key={d} type="button" className={days === d ? 'button active' : 'button'} onClick={() => setDays(d)}>
-              {d} days
-            </button>
-          ))}
-        </div>
-      </header>
+      <PageHeader
+        title="Analytics"
+        subtitle="Circulation, inventory and patron activity from live data."
+        actions={
+          <div className="segmented" role="group" aria-label="Time range">
+            {RANGES.map((d) => (
+              <button
+                key={d}
+                type="button"
+                className={days === d ? 'segment segment-active' : 'segment'}
+                aria-pressed={days === d}
+                onClick={() => setDays(d)}
+              >
+                {d} days
+              </button>
+            ))}
+          </div>
+        }
+      />
 
       {loading && <p className="state">Loading analytics…</p>}
-      {error && <p className="state error-text">{error}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
 
       {!loading && data && (
         <>
-          <div className="grid stats-grid">
-            <Stat label="Books" value={data.overview.books} />
-            <Stat label="Copies" value={data.overview.copies} />
-            <Stat label="Available copies" value={data.overview.available_copies} />
-            <Stat label="Active loans" value={data.overview.active_loans} />
-            <Stat label="Overdue loans" value={data.overview.overdue_loans} danger={data.overview.overdue_loans > 0} />
-            <Stat label="Approved patrons" value={data.overview.approved_patrons} />
-            <Stat label="Pending approvals" value={data.overview.pending_patrons} />
-            <Stat label="Active holds" value={data.overview.active_holds} />
-            <Stat label="Unpaid fines" value={`£${data.overview.unpaid_fines.toFixed(2)}`} />
-            <Stat label="Co-borrow edges" value={data.overview.coborrow_edges} />
-            <Stat label="Availability" value={`${data.inventory.availability_rate}%`} />
-            <Stat label="Shelves" value={data.inventory.shelves} />
+          <div className="stat-grid">
+            <Kpi label="Books" value={data.overview.books} tone="catalogue" />
+            <Kpi label="Copies" value={data.overview.copies} tone="catalogue" />
+            <Kpi label="Available copies" value={data.overview.available_copies} tone="account" />
+            <Kpi label="Active loans" value={data.overview.active_loans} tone="insights" />
+            <Kpi
+              label="Overdue loans"
+              value={data.overview.overdue_loans}
+              tone="warn"
+              bad={data.overview.overdue_loans > 0}
+            />
+            <Kpi label="Approved patrons" value={data.overview.approved_patrons} tone="account" />
+            <Kpi label="Pending approvals" value={data.overview.pending_patrons} tone="admin" />
+            <Kpi label="Active holds" value={data.overview.active_holds} tone="insights" />
+            <Kpi
+              label="Unpaid fines"
+              value={`£${data.overview.unpaid_fines.toFixed(2)}`}
+              tone="warn"
+              bad={data.overview.unpaid_fines > 0}
+            />
+            <Kpi label="Co-borrow edges" value={data.overview.coborrow_edges} tone="admin" />
+            <Kpi label="Availability" value={`${data.inventory.availability_rate}%`} tone="account" />
+            <Kpi label="Shelves" value={data.inventory.shelves} tone="desk" />
           </div>
 
           <div className="panel">
@@ -83,7 +104,7 @@ export default function AnalyticsPage() {
                       <Link to={`/books/${book.id}`}>
                         {book.title} <span className="muted">· {book.author}</span>
                       </Link>
-                      <span className="badge">{book.loans} loans</span>
+                      <Tag tone="neutral">{book.loans} loans</Tag>
                     </li>
                   ))}
                 </ul>
@@ -135,7 +156,9 @@ export default function AnalyticsPage() {
                         {' ↔ '}
                         <Link to={`/books/${edge.b}`}>{edge.title_b}</Link>
                       </span>
-                      <span className="badge">score {edge.score.toFixed(2)} · ×{edge.weight}</span>
+                      <Tag tone="neutral">
+                        score {edge.score.toFixed(2)} · ×{edge.weight}
+                      </Tag>
                     </li>
                   ))}
                 </ul>
@@ -148,11 +171,21 @@ export default function AnalyticsPage() {
   );
 }
 
-function Stat({ label, value, danger }: { label: string; value: number | string; danger?: boolean }) {
+function Kpi({
+  label,
+  value,
+  tone,
+  bad,
+}: {
+  label: string;
+  value: number | string;
+  tone: string;
+  bad?: boolean;
+}) {
   return (
-    <div className="panel stat-card">
-      <span className="muted small">{label}</span>
-      <span className={danger ? 'stat-value error-text' : 'stat-value'}>{value}</span>
+    <div className={`kpi kpi-${tone}`}>
+      <span className="kpi-label">{label}</span>
+      <span className={bad ? 'kpi-value bad' : 'kpi-value'}>{value}</span>
     </div>
   );
 }
@@ -190,17 +223,25 @@ function TimeseriesChart({ points }: { points: Analytics['timeseries'] }) {
   return (
     <div className="chart-wrap">
       <svg viewBox={`0 0 ${width} ${height}`} className="chart" role="img" aria-label="Daily checkouts and returns">
-        <line x1={pad} y1={height - pad} x2={width - pad} y2={height - pad} stroke="#e5e7eb" />
-        <line x1={pad} y1={pad} x2={pad} y2={height - pad} stroke="#e5e7eb" />
-        <path d={line('checkouts')} fill="none" stroke="#2563eb" strokeWidth="2" />
-        <path d={line('returns')} fill="none" stroke="#15803d" strokeWidth="2" />
-        <text x={pad} y={pad - 8} fontSize="11" fill="#2563eb">checkouts</text>
-        <text x={pad + 70} y={pad - 8} fontSize="11" fill="#15803d">returns</text>
-        <text x={pad} y={height - 6} fontSize="10" fill="#6b7280">{points[0]?.day}</text>
-        <text x={width - pad - 64} y={height - 6} fontSize="10" fill="#6b7280">
+        <line x1={pad} y1={height - pad} x2={width - pad} y2={height - pad} className="chart-axis" />
+        <line x1={pad} y1={pad} x2={pad} y2={height - pad} className="chart-axis" />
+        <path d={line('checkouts')} className="chart-checkouts" strokeWidth="2" />
+        <path d={line('returns')} className="chart-returns" strokeWidth="2" />
+        <text x={pad} y={pad - 8} fontSize="11" className="chart-legend-checkouts">
+          checkouts
+        </text>
+        <text x={pad + 70} y={pad - 8} fontSize="11" className="chart-legend-returns">
+          returns
+        </text>
+        <text x={pad} y={height - 6} className="chart-tick">
+          {points[0]?.day}
+        </text>
+        <text x={width - pad - 64} y={height - 6} className="chart-tick">
           {points[points.length - 1]?.day}
         </text>
-        <text x={4} y={pad + 4} fontSize="10" fill="#6b7280">{max}</text>
+        <text x={4} y={pad + 4} className="chart-tick">
+          {max}
+        </text>
       </svg>
     </div>
   );

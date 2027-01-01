@@ -1,6 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { createBook, errorMessage } from '../api';
+import { Button, ButtonLink } from '../components/ui/Button';
+import Notice from '../components/ui/Notice';
+import PageHeader from '../components/ui/PageHeader';
 
 function normaliseIsbn(value: string): string {
   return value.replace(/[^0-9A-Za-z]/g, '').toUpperCase();
@@ -46,15 +49,14 @@ export default function AddBookPage() {
 
   return (
     <section>
-      <header className="page-header">
-        <div>
-          <h1>Add book</h1>
-          <p className="muted">Add a new title to the catalogue.</p>
-        </div>
-      </header>
+      <PageHeader
+        title="Add book"
+        subtitle="Add a new title to the catalogue."
+        back={{ to: '/catalogue', label: 'Back to catalogue' }}
+      />
 
       <form className="panel form-stack" onSubmit={handleSubmit} noValidate>
-        <label>
+        <label className="field">
           ISBN
           <input
             value={isbn}
@@ -66,7 +68,7 @@ export default function AddBookPage() {
           </span>
         </label>
 
-        <label>
+        <label className="field">
           Title
           <input
             value={title}
@@ -75,7 +77,7 @@ export default function AddBookPage() {
           />
         </label>
 
-        <label>
+        <label className="field">
           Author
           <input
             value={author}
@@ -84,15 +86,15 @@ export default function AddBookPage() {
           />
         </label>
 
-        {error && <p className="error-text">{error}</p>}
+        {error && <Notice tone="error">{error}</Notice>}
 
-        <div className="actions">
-          <button type="submit" className="button primary" disabled={submitting}>
+        <div className="form-actions">
+          <Button type="submit" variant="primary" disabled={submitting}>
             {submitting ? 'Adding…' : 'Add book'}
-          </button>
-          <Link to="/" className="button">
+          </Button>
+          <ButtonLink to="/catalogue" variant="ghost">
             Cancel
-          </Link>
+          </ButtonLink>
         </div>
       </form>
     </section>

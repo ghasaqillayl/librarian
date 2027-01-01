@@ -1,138 +1,208 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
-import { errorMessage, getCacheStatus, refreshCache, searchBooks, type Book, type CacheStatus } from '../api';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { errorMessage, getCacheStatus, searchBooks, type Book, type CacheStatus } from '../api';
 import { useAuth } from '../context/AuthContext';
+import { Button, ButtonLink } from './ui/Button';
 
-interface NavItem {
+interface NavItemDef {
   to: string;
   label: string;
   end?: boolean;
 }
 
+interface NavGroupDef {
+  id: string;
+  label: string;
+  tone: string;
+  items: NavItemDef[];
+}
+
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  const first = parts[0].charAt(0);
+  const last = parts.length > 1 ? parts[parts.length - 1].charAt(0) : '';
+  return `${first}${last}`.toUpperCase();
+}
+
 export default function Sidebar() {
-  const { user, isStaff, isAdmin, logout } = useAuth();
+  const { user, isStaff, logout } = useAuth();
+  const location = useLocation();
   const navigate = useNavigate();
   const [cache, setCache] = useState<CacheStatus | null>(null);
-
-  async function loadCache() {
-    try {
-      setCache(await getCacheStatus());
-    } catch {
-      setCache(null);
-    }
-  }
+  const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
-    void loadCache();
+    getCacheStatus()
+      .then(setCache)
+      .catch(() => setCache(null));
   }, []);
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [location.pathname]);
 
   async function handleLogout() {
     await logout();
     void navigate('/login');
   }
 
-  const publicLinks: NavItem[] = [
-    { to: '/', label: 'Catalogue', end: true },
-    { to: '/range', label: 'Range browse' },
+  const groups: NavGroupDef[] = [
+    {
+      id: 'catalogue',
+      label: 'Catalogue',
+      tone: 'catalogue',
+      items: [
+        { to: '/catalogue', label: 'Catalogue', end: true },
+        { to: '/range', label: 'Title range' },
+      ],
+    },
   ];
-  const staffLinks: NavItem[] = [
-    { to: '/copies', label: 'Copies inventory' },
-    { to: '/circulation', label: 'Circulation desk' },
-    { to: '/analytics', label: 'Analytics' },
-    { to: '/admin', label: 'Admin' },
-    { to: '/add', label: 'Add book' },
-  ];
-  const patronLinks: NavItem[] = [{ to: '/my-library', label: 'My Library' }];
-  const systemLinks: NavItem[] = [{ to: '/stats', label: 'System stats' }];
+  if (isStaff) {
+    groups.push(
+      {
+        id: 'desk',
+        label: 'Desk',
+        tone: 'desk',
+        items: [
+          { to: '/circulation', label: 'Circulation' },
+          { to: '/copies', label: 'Copies' },
+        ],
+      },
+      {
+        id: 'insights',
+        label: 'Insights',
+        tone: 'insights',
+        items: [{ to: '/analytics', label: 'Analytics' }],
+      },
+      {
+        id: 'admin',
+        label: 'Administration',
+        tone: 'admin',
+        items: [{ to: '/admin', label: 'Admin' }],
+      },
+    );
+  }
+  if (user) {
+    groups.push({
+      id: 'account',
+      label: 'My account',
+      tone: 'account',
+      items: [{ to: '/my-library', label: 'My Library' }],
+    });
+  }
 
   return (
-    <aside className="sidebar">
-      <div className="brand">
-        <span className="brand-mark">L</span>
-        <span>Librarian</span>
+    <aside className={menuOpen ? 'sidebar sidebar-open' : 'sidebar'}>
+      <div className="sidebar-top">
+        <Link to="/" className="brand">
+          <span className="brand-mark">L</span>
+          <span className="brand-copy">
+            <span className="brand-name">Librarian</span>
+            <span className="brand-sub">Catalogue &amp; circulation</span>
+          </span>
+        </Link>
+        <button
+          type="button"
+          className="menu-toggle"
+          aria-expanded={menuOpen}
+          aria-controls="sidebar-body"
+          onClick={() => setMenuOpen((open) => !open)}
+        >
+          {menuOpen ? 'Close' : 'Menu'}
+        </button>
       </div>
 
-      <SidebarSearch />
+      <div id="sidebar-body" className="sidebar-body">
+        <SidebarSearch />
 
-      <nav className="nav">
-        {publicLinks.map((link) => (
-          <NavItemLink key={link.to} item={link} />
-        ))}
-        {isStaff && staffLinks.map((link) => <NavItemLink key={link.to} item={link} />)}
-        {user?.role === 'patron' && patronLinks.map((link) => <NavItemLink key={link.to} item={link} />)}
-        {systemLinks.map((link) => (
-          <NavItemLink key={link.to} item={link} />
-        ))}
-      </nav>
+        <nav className="nav" aria-label="Main navigation">
+          {groups.map((group) => (
+            <div key={group.id} className={`nav-group tone-${group.tone}`}>
+              <p className="nav-group-label">
+                <span className="nav-group-dot" aria-hidden="true" />
+                {group.label}
+              </p>
+              {group.items.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.end}
+                  className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
+                >
+                  {item.label}
+                </NavLink>
+              ))}
+            </div>
+          ))}
+        </nav>
 
-      <div className="cache-pill">
-        {cache ? (
-          <>
-            <span className={cache.stale ? 'dot stale' : 'dot'} />
-            <span className="small">
-              Cache v{cache.version} · {cache.stale ? 'stale' : 'fresh'}
-            </span>
-            {isStaff && (
-              <button
-                type="button"
-                className="link-button small"
-                onClick={() => void refreshCache().then(setCache).catch(() => loadCache())}
-              >
-                Refresh
-              </button>
+        <div className="sidebar-footer">
+          <Link to="/stats" className="sidebar-utility">
+            System stats
+          </Link>
+          <div className="cache-status">
+            {cache ? (
+              <>
+                <span className={cache.stale ? 'dot stale' : 'dot'} aria-hidden="true" />
+                <span>
+                  Cache v{cache.version} · {cache.stale ? 'stale' : 'fresh'}
+                </span>
+              </>
+            ) : (
+              <span>Cache status unavailable</span>
             )}
-          </>
-        ) : (
-          <span className="small">Cache status unavailable</span>
-        )}
-      </div>
-
-      <div className="sidebar-user">
-        {user ? (
-          <>
-            <span className="user-name">{user.display_name}</span>
-            <span className="user-role small">
-              {user.role}
-              {user.card_number ? ` · ${user.card_number}` : ''}
-            </span>
-            <button type="button" className="button small" onClick={() => void handleLogout()}>
-              Log out
-            </button>
-          </>
-        ) : (
-          <>
-            <Link to="/login" className="nav-link">
-              Login
-            </Link>
-            <Link to="/signup" className="nav-link">
-              Sign up
-            </Link>
-          </>
-        )}
-        {isAdmin ? <span className="user-role small">admin tools enabled</span> : null}
+          </div>
+          {user ? (
+            <div className="sidebar-user">
+              <span className="user-tile" aria-hidden="true">
+                {initials(user.display_name)}
+              </span>
+              <span className="user-meta">
+                <span className="user-name">{user.display_name}</span>
+                <span className="user-role">
+                  {user.role}
+                  {user.card_number ? ` · ${user.card_number}` : ''}
+                </span>
+              </span>
+              <Button variant="ghost" size="sm" onClick={() => void handleLogout()}>
+                Log out
+              </Button>
+            </div>
+          ) : (
+            <div className="sidebar-guest-actions">
+              <ButtonLink to="/login" variant="primary" size="sm">
+                Log in
+              </ButtonLink>
+              <ButtonLink to="/signup" variant="ghost" size="sm">
+                Create account
+              </ButtonLink>
+            </div>
+          )}
+        </div>
       </div>
     </aside>
   );
 }
 
-function NavItemLink({ item }: { item: NavItem }) {
-  return (
-    <NavLink
-      to={item.to}
-      end={item.end}
-      className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
-    >
-      {item.label}
-    </NavLink>
-  );
-}
-
 function SidebarSearch() {
   const navigate = useNavigate();
+  const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Book[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        inputRef.current?.focus();
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -180,15 +250,17 @@ function SidebarSearch() {
   }
 
   return (
-    <div className="sidebar-search">
+    <div className="quick-jump">
       <form onSubmit={handleSubmit}>
         <input
+          ref={inputRef}
           type="search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search titles…"
-          aria-label="Search titles by prefix"
+          placeholder="Jump to title or author…"
+          aria-label="Quick jump: search titles by prefix"
         />
+        <kbd>Ctrl K</kbd>
       </form>
       {loading && <p className="search-hint">Searching…</p>}
       {error && <p className="search-hint error-text">{error}</p>}

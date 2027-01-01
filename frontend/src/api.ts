@@ -181,6 +181,7 @@ export interface Hold {
   position: number;
   book_title: string;
   patron_name: string;
+  copy_id: number | null;
 }
 
 export interface Fine {
@@ -387,12 +388,12 @@ export function signup(input: {
   return request('/auth/signup', { method: 'POST', body: JSON.stringify(input) });
 }
 
-export function verify2fa(email: string, code: string): Promise<{ status: string; message: string }> {
-  return request('/auth/verify-2fa', { method: 'POST', body: JSON.stringify({ email, code }) });
+export function verifySignupEmail(email: string, code: string): Promise<{ status: string; message: string }> {
+  return request('/auth/verify-email', { method: 'POST', body: JSON.stringify({ email, code }) });
 }
 
-export function resend2fa(email: string): Promise<{ status: string; message: string }> {
-  return request('/auth/resend-2fa', { method: 'POST', body: JSON.stringify({ email, code: '' }) });
+export function resendVerificationCode(email: string): Promise<{ status: string; message: string }> {
+  return request('/auth/resend-verification', { method: 'POST', body: JSON.stringify({ email, code: '' }) });
 }
 
 export function login(email: string, password: string): Promise<User> {

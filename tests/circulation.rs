@@ -81,6 +81,64 @@ async fn signup_2fa_and_approval_flow() {
 }
 
 #[tokio::test]
+async fn ready_hold_pickup_checks_out_reserved_copy() {
+    let pool = memory_db().await;
+    let staff = staff_user(&pool).await;
+    let patron = approved_patron(&pool, "holder@example.com").await;
+    let other = approved_patron(&pool, "other@example.com").await;
+    let intruder = approved_patron(&pool, "intruder@example.com").await;
+    let book = db::insert_book(&pool, "9780000000100", "Reserved Book", "Author").await.unwrap();
+    let copy = circulation::add_copy(&pool, book, "LIB-00000100", "A1", "good", "available")
+        .await
+        .unwrap();
+
+    let now = Utc::now();
+    let loan = circulation::checkout(&pool, patron.id, Some(copy.id), None, staff.id, 90.0, now)
+        .await
+        .unwrap();
+    // No available copy, so the other patron's hold starts as waiting.
+    let hold = circulation::place_hold(&pool, book, other.id, now).await.unwrap();
+    assert_eq!(hold.status, "waiting");
+    assert_eq!(hold.copy_id, None);
+
+    // Returning promotes the hold and binds the returned copy to it.
+    let returned = circulation::return_loan(&pool, loan.loan.id, now).await.unwrap();
+    assert_eq!(returned.promoted_hold, Some(hold.id));
+    let ready = circulation::list_holds(&pool, Some(book), Some("ready"), Some(other.id), 0, 10)
+        .await
+        .unwrap();
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0].copy_id, Some(copy.id));
+    let copy_status: String = sqlx::query_scalar("SELECT status FROM copies WHERE id = ?")
+        .bind(copy.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(copy_status, "on_hold");
+
+    // Nobody else may take the reserved copy while the hold is ready.
+    let stolen = circulation::checkout(&pool, intruder.id, Some(copy.id), None, staff.id, 90.0, now).await;
+    assert!(stolen.is_err(), "reserved copy must not be issued to another patron");
+
+    // The hold owner can check out the reserved copy by book id alone.
+    let pickup = circulation::checkout(&pool, other.id, None, Some(book), staff.id, 90.0, now)
+        .await
+        .unwrap();
+    assert_eq!(pickup.loan.book_id, book);
+    assert_eq!(pickup.loan.copy_id, copy.id);
+    let fulfilled = circulation::list_holds(&pool, Some(book), Some("fulfilled"), Some(other.id), 0, 10)
+        .await
+        .unwrap();
+    assert_eq!(fulfilled.len(), 1);
+    let copy_status: String = sqlx::query_scalar("SELECT status FROM copies WHERE id = ?")
+        .bind(copy.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(copy_status, "loaned");
+}
+
+#[tokio::test]
 async fn checkout_return_renew_hold_and_fine_rules() {
     let pool = memory_db().await;
     let staff = staff_user(&pool).await;

@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import Cover from './Cover';
+import EmptyState from './ui/EmptyState';
 import type { Book } from '../api';
 
 interface Props {
@@ -15,12 +16,14 @@ export default function BookTable({
   showCover = false,
   showMeta = false,
 }: Props) {
+  if (books.length === 0) {
+    return <EmptyState title="No books in that range.">Try lowercase bounds like “a” to “z”.</EmptyState>;
+  }
   return (
     <div className="table-wrap">
       <table className="table">
         <thead>
           <tr>
-            {showCover && <th>Cover</th>}
             <th>ID</th>
             <th>Title</th>
             {showAuthor && <th>Author</th>}
@@ -32,17 +35,17 @@ export default function BookTable({
         <tbody>
           {books.map((book) => (
             <tr key={book.id}>
-              {showCover && (
-                <td>
-                  <Cover coverId={book.cover_id} alt={`Cover of ${book.title}`} />
-                </td>
-              )}
-              <td className="muted">{book.id}</td>
-              <td>
-                <Link to={`/books/${book.id}`}>{book.title}</Link>
+              <td className="muted num">{book.id}</td>
+              <td className="cell-book">
+                <div className="book-cell">
+                  {showCover && <Cover coverId={book.cover_id} alt={`Cover of ${book.title}`} title={book.title} />}
+                  <Link to={`/books/${book.id}`} className="book-cell-title">
+                    {book.title}
+                  </Link>
+                </div>
               </td>
               {showAuthor && <td>{book.author}</td>}
-              {showMeta && <td>{book.publish_year ?? '—'}</td>}
+              {showMeta && <td className="num">{book.publish_year ?? '—'}</td>}
               {showMeta && <td>{book.language ?? '—'}</td>}
               <td className="mono">{book.isbn}</td>
             </tr>

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="422" viewBox="0 0 760 422" font-family="system-ui, -apple-system, sans-serif">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="104" y="32" font-size="16" font-weight="bold" fill="#111827">Per-operation lookup cost vs. input size</text>
+<text x="104" y="50" font-size="11" fill="#6b7280">queries/size: 2000 | baseline queries: 200 | median of 5 runs</text>
+<line x1="104.0" y1="64" x2="104.0" y2="326" stroke="#f3f4f6"/>
+<line x1="172.9" y1="64" x2="172.9" y2="326" stroke="#f3f4f6"/>
+<line x1="241.8" y1="64" x2="241.8" y2="326" stroke="#f3f4f6"/>
+<line x1="310.7" y1="64" x2="310.7" y2="326" stroke="#f3f4f6"/>
+<line x1="379.6" y1="64" x2="379.6" y2="326" stroke="#f3f4f6"/>
+<line x1="448.4" y1="64" x2="448.4" y2="326" stroke="#f3f4f6"/>
+<line x1="517.3" y1="64" x2="517.3" y2="326" stroke="#f3f4f6"/>
+<line x1="586.2" y1="64" x2="586.2" y2="326" stroke="#f3f4f6"/>
+<line x1="655.1" y1="64" x2="655.1" y2="326" stroke="#f3f4f6"/>
+<line x1="724.0" y1="64" x2="724.0" y2="326" stroke="#f3f4f6"/>
+<line x1="104" y1="326.0" x2="724" y2="326.0" stroke="#e5e7eb"/>
+<text x="92" y="326.0" dy="0.35em" text-anchor="end" font-size="11" fill="#6b7280">0.010</text>
+<line x1="104" y1="273.6" x2="724" y2="273.6" stroke="#e5e7eb"/>
+<text x="92" y="273.6" dy="0.35em" text-anchor="end" font-size="11" fill="#6b7280">0.100</text>
+<line x1="104" y1="221.2" x2="724" y2="221.2" stroke="#e5e7eb"/>
+<text x="92" y="221.2" dy="0.35em" text-anchor="end" font-size="11" fill="#6b7280">1.00</text>
+<line x1="104" y1="168.8" x2="724" y2="168.8" stroke="#e5e7eb"/>
+<text x="92" y="168.8" dy="0.35em" text-anchor="end" font-size="11" fill="#6b7280">10.0</text>
+<line x1="104" y1="116.4" x2="724" y2="116.4" stroke="#e5e7eb"/>
+<text x="92" y="116.4" dy="0.35em" text-anchor="end" font-size="11" fill="#6b7280">100</text>
+<line x1="104" y1="64.0" x2="724" y2="64.0" stroke="#e5e7eb"/>
+<text x="92" y="64.0" dy="0.35em" text-anchor="end" font-size="11" fill="#6b7280">1000</text>
+<line x1="104" y1="64" x2="104" y2="326" stroke="#9ca3af"/>
+<line x1="104" y1="326" x2="724" y2="326" stroke="#9ca3af"/>
+<text x="104.0" y="350" text-anchor="middle" font-size="12" fill="#374151">n=100</text>
+<text x="172.9" y="350" text-anchor="middle" font-size="12" fill="#374151">n=200</text>
+<text x="241.8" y="350" text-anchor="middle" font-size="12" fill="#374151">n=500</text>
+<text x="310.7" y="350" text-anchor="middle" font-size="12" fill="#374151">n=1000</text>
+<text x="379.6" y="350" text-anchor="middle" font-size="12" fill="#374151">n=2000</text>
+<text x="448.4" y="350" text-anchor="middle" font-size="12" fill="#374151">n=5000</text>
+<text x="517.3" y="350" text-anchor="middle" font-size="12" fill="#374151">n=10000</text>
+<text x="586.2" y="350" text-anchor="middle" font-size="12" fill="#374151">n=20000</text>
+<text x="655.1" y="350" text-anchor="middle" font-size="12" fill="#374151">n=50000</text>
+<text x="724.0" y="350" text-anchor="middle" font-size="12" fill="#374151">n=100000</text>
+<text x="414" y="372" text-anchor="middle" font-size="11" fill="#6b7280">input size (n)</text>
+<text x="18" y="195" text-anchor="middle" font-size="11" fill="#6b7280" transform="rotate(-90 18 195)">time per operation (µs, log scale)</text>
+<polyline points="104.0,144.5 172.9,154.7 241.8,157.0 310.7,159.5 379.6,128.1 448.4,115.4 517.3,106.4 586.2,102.7 655.1,91.2 724.0,87.4" fill="none" stroke="#2563eb" stroke-width="2.5" stroke-linejoin="round"/>
+<circle cx="104.0" cy="144.5" r="3.5" fill="#2563eb"/><circle cx="172.9" cy="154.7" r="3.5" fill="#2563eb"/><circle cx="241.8" cy="157.0" r="3.5" fill="#2563eb"/><circle cx="310.7" cy="159.5" r="3.5" fill="#2563eb"/><circle cx="379.6" cy="128.1" r="3.5" fill="#2563eb"/><circle cx="448.4" cy="115.4" r="3.5" fill="#2563eb"/><circle cx="517.3" cy="106.4" r="3.5" fill="#2563eb"/><circle cx="586.2" cy="102.7" r="3.5" fill="#2563eb"/><circle cx="655.1" cy="91.2" r="3.5" fill="#2563eb"/><circle cx="724.0" cy="87.4" r="3.5" fill="#2563eb"/>
+<polyline points="104.0,200.6 172.9,206.0 241.8,208.4 310.7,207.1 379.6,204.9 448.4,200.4 517.3,200.4 586.2,199.3 655.1,198.4 724.0,197.2" fill="none" stroke="#0891b2" stroke-width="2.5" stroke-linejoin="round"/>
+<circle cx="104.0" cy="200.6" r="3.5" fill="#0891b2"/><circle cx="172.9" cy="206.0" r="3.5" fill="#0891b2"/><circle cx="241.8" cy="208.4" r="3.5" fill="#0891b2"/><circle cx="310.7" cy="207.1" r="3.5" fill="#0891b2"/><circle cx="379.6" cy="204.9" r="3.5" fill="#0891b2"/><circle cx="448.4" cy="200.4" r="3.5" fill="#0891b2"/><circle cx="517.3" cy="200.4" r="3.5" fill="#0891b2"/><circle cx="586.2" cy="199.3" r="3.5" fill="#0891b2"/><circle cx="655.1" cy="198.4" r="3.5" fill="#0891b2"/><circle cx="724.0" cy="197.2" r="3.5" fill="#0891b2"/>
+<polyline points="104.0,301.0 172.9,301.4 241.8,301.5 310.7,300.0 379.6,296.6 448.4,290.1 517.3,279.5 586.2,287.7 655.1,283.8 724.0,280.3" fill="none" stroke="#dc2626" stroke-width="2.5" stroke-linejoin="round"/>
+<circle cx="104.0" cy="301.0" r="3.5" fill="#dc2626"/><circle cx="172.9" cy="301.4" r="3.5" fill="#dc2626"/><circle cx="241.8" cy="301.5" r="3.5" fill="#dc2626"/><circle cx="310.7" cy="300.0" r="3.5" fill="#dc2626"/><circle cx="379.6" cy="296.6" r="3.5" fill="#dc2626"/><circle cx="448.4" cy="290.1" r="3.5" fill="#dc2626"/><circle cx="517.3" cy="279.5" r="3.5" fill="#dc2626"/><circle cx="586.2" cy="287.7" r="3.5" fill="#dc2626"/><circle cx="655.1" cy="283.8" r="3.5" fill="#dc2626"/><circle cx="724.0" cy="280.3" r="3.5" fill="#dc2626"/>
+<polyline points="104.0,209.5 172.9,214.5 241.8,218.5 310.7,219.3 379.6,213.3 448.4,218.2 517.3,217.2 586.2,217.2 655.1,214.2 724.0,212.5" fill="none" stroke="#059669" stroke-width="2.5" stroke-linejoin="round"/>
+<circle cx="104.0" cy="209.5" r="3.5" fill="#059669"/><circle cx="172.9" cy="214.5" r="3.5" fill="#059669"/><circle cx="241.8" cy="218.5" r="3.5" fill="#059669"/><circle cx="310.7" cy="219.3" r="3.5" fill="#059669"/><circle cx="379.6" cy="213.3" r="3.5" fill="#059669"/><circle cx="448.4" cy="218.2" r="3.5" fill="#059669"/><circle cx="517.3" cy="217.2" r="3.5" fill="#059669"/><circle cx="586.2" cy="217.2" r="3.5" fill="#059669"/><circle cx="655.1" cy="214.2" r="3.5" fill="#059669"/><circle cx="724.0" cy="212.5" r="3.5" fill="#059669"/>
+<polyline points="104.0,221.4 172.9,223.0 241.8,213.5 310.7,208.8 379.6,189.8 448.4,177.0 517.3,163.7 586.2,158.1 655.1,138.9 724.0,132.9" fill="none" stroke="#7c3aed" stroke-width="2.5" stroke-linejoin="round"/>
+<circle cx="104.0" cy="221.4" r="3.5" fill="#7c3aed"/><circle cx="172.9" cy="223.0" r="3.5" fill="#7c3aed"/><circle cx="241.8" cy="213.5" r="3.5" fill="#7c3aed"/><circle cx="310.7" cy="208.8" r="3.5" fill="#7c3aed"/><circle cx="379.6" cy="189.8" r="3.5" fill="#7c3aed"/><circle cx="448.4" cy="177.0" r="3.5" fill="#7c3aed"/><circle cx="517.3" cy="163.7" r="3.5" fill="#7c3aed"/><circle cx="586.2" cy="158.1" r="3.5" fill="#7c3aed"/><circle cx="655.1" cy="138.9" r="3.5" fill="#7c3aed"/><circle cx="724.0" cy="132.9" r="3.5" fill="#7c3aed"/>
+<rect x="104.0" y="370.0" width="12" height="12" rx="2" fill="#2563eb"/><text x="122.0" y="380.0" font-size="12" fill="#374151">trie prefix</text>
+<rect x="310.7" y="370.0" width="12" height="12" rx="2" fill="#0891b2"/><text x="328.7" y="380.0" font-size="12" fill="#374151">trie contains</text>
+<rect x="517.3" y="370.0" width="12" height="12" rx="2" fill="#dc2626"/><text x="535.3" y="380.0" font-size="12" fill="#374151">hash get</text>
+<rect x="104.0" y="392.0" width="12" height="12" rx="2" fill="#059669"/><text x="122.0" y="402.0" font-size="12" fill="#374151">avl get</text>
+<rect x="310.7" y="392.0" width="12" height="12" rx="2" fill="#7c3aed"/><text x="328.7" y="402.0" font-size="12" fill="#374151">index search</text>
+</svg>
