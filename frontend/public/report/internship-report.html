@@ -251,7 +251,7 @@
 <h2>2. Abstract</h2>
 <p>A library management system written in Rust: a command-line tool, an Axum HTTP API and a React/TypeScript frontend, backed by SQLite. The catalogue is indexed in memory with hand-written data structures: an open-addressed hash table for ISBN lookup, an AVL tree with subtree sizes for title lookup, ranges and paging, a prefix trie for autocomplete, an inverted index for full-text search, and a co-borrow graph with early-exit Dijkstra for recommendations. A two-stack FIFO queue drives BFS path search and a stable merge sort ranks results.</p>
 <p>The application also covers physical copies, loans, renewals, holds with a reserved copy for pickup, overdue fines and a time-decayed co-borrow projection. Accounts use Argon2id passwords, zxcvbn strength checks, a signup verification code (printed to the server console), staff approval and role-based access.</p>
-<p>On 100,000 books, the median of five benchmark runs is 0.000075 ms for hash lookup, 0.001464 ms for AVL lookup and 0.0485 ms for single-token search, with AVL height 20. Baselines show a 3,355× advantage over a linear ISBN scan, 396× over SQL <code>LIKE</code> and 2.7× over SQLite FTS5 on the sampled queries. 78 automated tests and the frontend production build pass.</p>
+<p>On 100,000 books, the median of five benchmark runs is 104 ns for hash lookup, 1.70 µs for AVL lookup and 50.23 µs for single-token search, with AVL height 20. Baselines show a 3,295× advantage over a linear ISBN scan, 422× over SQL <code>LIKE</code> and 29× over ranked SQLite FTS5 on the sampled queries. 78 automated tests and the frontend production build pass.</p>
 <p><strong>Keywords:</strong> data structures, algorithms, AVL tree, hash table, trie, inverted index, graph, Rust, SQLite, React</p>
 <hr />
 <h2>3. Introduction</h2>
@@ -497,7 +497,7 @@
 </tbody>
 </table>
 <p>Conventions: <code>n</code> = indexed books; <code>L</code> = key length; <code>P</code> = prefix length; <code>M</code> = matches under prefix; <code>k</code> = returned range/limit; <code>t</code> = query tokens; <code>S</code> = posting-list length; <code>C</code> = candidate matches; <code>V</code>, <code>E</code> = graph nodes/edges.</p>
-<p>AVL height at 100,000 keys is 20, within the AVL bound <code>height ≤ 1.44 · log₂(n + 2) − 0.33 ≈ 24</code>. Trie prefix time grows with the number of matches under the prefix, since a prefix matches more entries as the catalogue grows (0.029 ms at 100 books to 0.358 ms at 100,000).</p>
+<p>AVL height at 100,000 keys is 20, within the AVL bound <code>height ≤ 1.44 · log₂(n + 2) − 0.33 ≈ 24</code>. Per-operation AVL lookup time is dominated by a fixed Unicode-folding cost (~0.8–1.7 µs, flat across sizes) rather than the tree walk, which grows from 101 ns at n=100 to 671 ns at 100,000 — the logarithmic traversal is real but hidden under the folding cost (see the <code>avl_fold</code> / <code>avl_tree</code> split in <code>benchmark_results.csv</code>). Trie prefix time grows with the number of matches under the prefix, since a prefix matches more entries as the catalogue grows (33 µs at 100 books to 494 µs at 100,000).</p>
 <hr />
 <h2>11. Programming Language</h2>
 <ul>
@@ -667,7 +667,7 @@ cd frontend &amp;&amp; npm run build                    # TypeScript check + pro
 <hr />
 <h2>15. Non-Functional Requirements</h2>
 <ul>
-<li><strong>Performance:</strong> On 100,000 books (median of five release runs): ISBN get 0.000075 ms, AVL get 0.001464 ms, AVL range 0.015043 ms, trie prefix 0.358130 ms, single-token search 0.048500 ms, inverted miss 0.001467 ms. AVL height 20. Baselines at the same size: linear ISBN scan 0.251652 ms (3,355× slower), SQL <code>LIKE</code> 19.240126 ms (396× slower), SQLite FTS5 0.131272 ms (2.7× slower). Results in <code>benchmarks/benchmark_results.csv</code>, <code>benchmark_spread.csv</code> and <code>benchmark_report.html</code>.</li>
+<li><strong>Performance:</strong> On 100,000 books (median of five release runs): ISBN get 104 ns, AVL get 1.70 µs, AVL range 18.74 µs, trie prefix 494.19 µs, single-token search 50.23 µs, inverted miss 1.60 µs. AVL height 20. Baselines at the same size: linear ISBN scan 342.65 µs (3,295× slower), SQL <code>LIKE</code> 20.83 ms (422× slower), ranked SQLite FTS5 1.43 ms (29× slower). Results in <code>benchmarks/benchmark_results.csv</code>, <code>benchmark_spread.csv</code> and <code>benchmark_report.html</code>.</li>
 <li><strong>Reliability:</strong> 78 tests pass (72 unit, 3 circulation integration, 3 HTTP API). Errors return JSON envelopes; circulation writes run in SQLite transactions; constraints enforce unique ISBNs, valid statuses, one active loan per copy and <code>a &lt; b</code> edges.</li>
 <li><strong>Security:</strong> Argon2id passwords; zxcvbn score ≥ 3 (patrons) and ≥ 4 (staff/admin); signup code stored hashed with 5-minute expiry and 5 attempts; session tokens stored as SHA-256 hashes in <code>HttpOnly; SameSite=Lax</code> cookies (7 days); role extractors on staff/admin routes; <code>signup</code>, <code>login</code>, <code>verify-email</code> and <code>resend-verification</code> are rate-limited (burst 10, one token per 90 s); SQL uses bound parameters.</li>
 <li><strong>Maintainability:</strong> One module per concern (<code>core</code>, <code>domain/*</code>, <code>storage</code>, <code>server</code>, <code>structs</code>, <code>bin</code>), numbered migrations, unit tests beside each structure.</li>
@@ -1110,8 +1110,8 @@ AVL_INSERT(node, title, id) -&gt; (node, inserted):
 <ul>
 <li><strong>Hardware:</strong> Windows x86_64, Intel Core i7-9850H @ 2.60 GHz, 12 logical CPUs, 31.8 GB RAM, Rust 1.98.0 release build (<code>benchmarks/benchmark_hardware.txt</code>).</li>
 <li><strong>Dataset:</strong> enriched Open Library CSV, sizes 100 → 100,000; 2,000 query samples per size.</li>
-<li><strong>Runs:</strong> 5 runs per size. <code>benchmark_results.csv</code> stores medians; <code>benchmark_spread.csv</code> stores runs, median, mean, standard deviation, min and max. Lookup columns are per-operation milliseconds; insert columns are total milliseconds to build the structure.</li>
-<li><strong>Baselines:</strong> 200 sampled queries per size (100 at n=100) over the same query set: linear ISBN scan; SQLite <code>LIKE</code> (<code>%term%</code> over title/author/isbn/subjects, <code>LIMIT 20</code>) on an in-memory table; SQLite FTS5 (<code>MATCH</code>, <code>LIMIT 20</code>) on an in-memory FTS5 table; hand-written inverted index search on the same tokens. Database setup is excluded from query latency; timings include execution and fetching up to 20 rows through <code>sqlx</code>.</li>
+<li><strong>Runs:</strong> 5 runs per size. <code>benchmark_results.csv</code> stores medians; <code>benchmark_spread.csv</code> stores runs, median, mean, standard deviation, min and max. Per-operation columns are shown in ns/µs; insert columns are total time to build the structure.</li>
+<li><strong>Baselines:</strong> 200 sampled queries per size (100 at n=100) over the same query set: linear ISBN scan; SQLite <code>LIKE</code> (<code>%term%</code> over title/author/isbn/subjects, <code>LIMIT 20</code>) on an in-memory table; SQLite FTS5 (<code>MATCH</code>, <code>ORDER BY rank</code>, <code>LIMIT 20</code>) on an in-memory FTS5 table, returning BM25-ranked results so the comparison with the ranked inverted index is like for like; hand-written inverted index search on the same tokens. Database setup is excluded from query latency; timings include execution and fetching up to 20 rows through <code>sqlx</code>.</li>
 </ul>
 <h3>24.2 Main benchmark results (median of 5 runs)</h3>
 <table>
@@ -1122,81 +1122,82 @@ AVL_INSERT(node, title, id) -&gt; (node, inserted):
 <th style="text-align:right">AVL get (ms)</th>
 <th style="text-align:right">Trie prefix (ms)</th>
 <th style="text-align:right">Inverted single (ms)</th>
-<th style="text-align:right">Inverted two-token (ms)</th>
+<th style="text-align:right">Inverted two-token</th>
 <th style="text-align:right">AVL height</th>
-<th style="text-align:right">Hash insert total (ms)</th>
-<th style="text-align:right">AVL insert total (ms)</th>
-<th style="text-align:right">Trie insert total (ms)</th>
-<th style="text-align:right">Inverted insert total (ms)</th>
+<th style="text-align:right">Hash insert total</th>
+<th style="text-align:right">AVL insert total</th>
+<th style="text-align:right">Trie insert total</th>
+<th style="text-align:right">Inverted insert total</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td style="text-align:right">100</td>
-<td style="text-align:right">0.000030</td>
-<td style="text-align:right">0.001672</td>
-<td style="text-align:right">0.029105</td>
-<td style="text-align:right">0.000991</td>
-<td style="text-align:right">0.001284</td>
+<td style="text-align:right">30 ns</td>
+<td style="text-align:right">1.75 µs</td>
+<td style="text-align:right">33.13 µs</td>
+<td style="text-align:right">1.11 µs</td>
+<td style="text-align:right">1.36 µs</td>
 <td style="text-align:right">8</td>
-<td style="text-align:right">0.0223</td>
-<td style="text-align:right">1.1367</td>
-<td style="text-align:right">1.0891</td>
-<td style="text-align:right">1.0730</td>
+<td style="text-align:right">16.0 µs</td>
+<td style="text-align:right">1.21 ms</td>
+<td style="text-align:right">1.13 ms</td>
+<td style="text-align:right">1.09 ms</td>
 </tr>
 <tr>
 <td style="text-align:right">1,000</td>
-<td style="text-align:right">0.000031</td>
-<td style="text-align:right">0.001085</td>
-<td style="text-align:right">0.015048</td>
-<td style="text-align:right">0.001727</td>
-<td style="text-align:right">0.001459</td>
+<td style="text-align:right">36 ns</td>
+<td style="text-align:right">1.24 µs</td>
+<td style="text-align:right">20.63 µs</td>
+<td style="text-align:right">1.95 µs</td>
+<td style="text-align:right">1.77 µs</td>
 <td style="text-align:right">12</td>
-<td style="text-align:right">0.1415</td>
-<td style="text-align:right">9.2011</td>
-<td style="text-align:right">5.1850</td>
-<td style="text-align:right">9.3035</td>
+<td style="text-align:right">155.9 µs</td>
+<td style="text-align:right">11.39 ms</td>
+<td style="text-align:right">6.75 ms</td>
+<td style="text-align:right">10.22 ms</td>
 </tr>
 <tr>
 <td style="text-align:right">10,000</td>
-<td style="text-align:right">0.000077</td>
-<td style="text-align:right">0.001194</td>
-<td style="text-align:right">0.155142</td>
-<td style="text-align:right">0.012499</td>
-<td style="text-align:right">0.002571</td>
+<td style="text-align:right">62 ns</td>
+<td style="text-align:right">1.25 µs</td>
+<td style="text-align:right">183.29 µs</td>
+<td style="text-align:right">13.14 µs</td>
+<td style="text-align:right">3.12 µs</td>
 <td style="text-align:right">16</td>
-<td style="text-align:right">1.2970</td>
-<td style="text-align:right">122.5054</td>
-<td style="text-align:right">49.8199</td>
-<td style="text-align:right">101.4942</td>
+<td style="text-align:right">1.47 ms</td>
+<td style="text-align:right">132.83 ms</td>
+<td style="text-align:right">56.70 ms</td>
+<td style="text-align:right">116.34 ms</td>
 </tr>
 <tr>
 <td style="text-align:right">100,000</td>
-<td style="text-align:right">0.000075</td>
-<td style="text-align:right">0.001464</td>
-<td style="text-align:right">0.358130</td>
-<td style="text-align:right">0.048500</td>
-<td style="text-align:right">0.007194</td>
+<td style="text-align:right">104 ns</td>
+<td style="text-align:right">1.70 µs</td>
+<td style="text-align:right">494.19 µs</td>
+<td style="text-align:right">50.23 µs</td>
+<td style="text-align:right">9.62 µs</td>
 <td style="text-align:right">20</td>
-<td style="text-align:right">21.9761</td>
-<td style="text-align:right">1493.9555</td>
-<td style="text-align:right">483.5531</td>
-<td style="text-align:right">963.9134</td>
+<td style="text-align:right">27.63 ms</td>
+<td style="text-align:right">1.63 s</td>
+<td style="text-align:right">620.48 ms</td>
+<td style="text-align:right">1.15 s</td>
 </tr>
 </tbody>
 </table>
-<p>At 100,000 rows: hash miss 0.000058 ms, AVL miss 0.000734 ms, inverted miss 0.001467 ms, AVL range 0.015043 ms, trie contains 0.002872 ms.</p>
+<p>At 100,000 rows: hash miss 116 ns, AVL miss 1.60 µs, inverted miss 1.60 µs, AVL range 18.74 µs, trie contains 3.58 µs.</p>
+<p>The AVL lookup split separates the two costs inside every lookup: folding the key takes a flat 0.84–1.7 µs at every size (NFKD normalisation dominates), while pure tree traversal on pre-folded keys grows 101 ns → 671 ns from n=100 to 100,000, consistent with O(log n) plus cache misses. AVL insert is ~16 µs per book, of which folding is only ~0.9 µs; the remainder is node allocation, cloning the key/title pair and rebalancing.</p>
 <h3>24.3 Baseline comparison (median of 5 runs, per query)</h3>
 <table>
 <thead>
 <tr>
 <th style="text-align:right">n</th>
-<th style="text-align:right">Hash get (ms)</th>
-<th style="text-align:right">Linear scan (ms)</th>
+<th style="text-align:right">Hash get</th>
+<th style="text-align:right">Linear scan</th>
 <th style="text-align:right">Speedup</th>
-<th style="text-align:right">Inverted sampled (ms)</th>
-<th style="text-align:right">SQL LIKE (ms)</th>
-<th style="text-align:right">FTS5 (ms)</th>
+<th style="text-align:right">Inverted sampled</th>
+<th style="text-align:right">SQL LIKE</th>
+<th style="text-align:right">FTS5 (ranked)</th>
 <th style="text-align:right">vs LIKE</th>
 <th style="text-align:right">vs FTS5</th>
 </tr>
@@ -1204,51 +1205,51 @@ AVL_INSERT(node, title, id) -&gt; (node, inserted):
 <tbody>
 <tr>
 <td style="text-align:right">100</td>
-<td style="text-align:right">0.000030</td>
-<td style="text-align:right">0.000187</td>
+<td style="text-align:right">30 ns</td>
+<td style="text-align:right">171 ns</td>
 <td style="text-align:right">6×</td>
-<td style="text-align:right">0.000938</td>
-<td style="text-align:right">0.124363</td>
-<td style="text-align:right">0.087677</td>
-<td style="text-align:right">133×</td>
-<td style="text-align:right">93×</td>
+<td style="text-align:right">962 ns</td>
+<td style="text-align:right">152.57 µs</td>
+<td style="text-align:right">175.00 µs</td>
+<td style="text-align:right">159×</td>
+<td style="text-align:right">182×</td>
 </tr>
 <tr>
 <td style="text-align:right">1,000</td>
-<td style="text-align:right">0.000031</td>
-<td style="text-align:right">0.001641</td>
-<td style="text-align:right">53×</td>
-<td style="text-align:right">0.002142</td>
-<td style="text-align:right">0.400406</td>
-<td style="text-align:right">0.081952</td>
-<td style="text-align:right">187×</td>
-<td style="text-align:right">38×</td>
+<td style="text-align:right">36 ns</td>
+<td style="text-align:right">1.84 µs</td>
+<td style="text-align:right">51×</td>
+<td style="text-align:right">1.85 µs</td>
+<td style="text-align:right">477.99 µs</td>
+<td style="text-align:right">177.59 µs</td>
+<td style="text-align:right">258×</td>
+<td style="text-align:right">96×</td>
 </tr>
 <tr>
 <td style="text-align:right">10,000</td>
-<td style="text-align:right">0.000077</td>
-<td style="text-align:right">0.018403</td>
-<td style="text-align:right">239×</td>
-<td style="text-align:right">0.016477</td>
-<td style="text-align:right">2.805637</td>
-<td style="text-align:right">0.115858</td>
-<td style="text-align:right">170×</td>
-<td style="text-align:right">7×</td>
+<td style="text-align:right">62 ns</td>
+<td style="text-align:right">19.56 µs</td>
+<td style="text-align:right">315×</td>
+<td style="text-align:right">16.24 µs</td>
+<td style="text-align:right">3.23 ms</td>
+<td style="text-align:right">650.71 µs</td>
+<td style="text-align:right">199×</td>
+<td style="text-align:right">40×</td>
 </tr>
 <tr>
 <td style="text-align:right">100,000</td>
-<td style="text-align:right">0.000075</td>
-<td style="text-align:right">0.251652</td>
-<td style="text-align:right">3,355×</td>
-<td style="text-align:right">0.048664</td>
-<td style="text-align:right">19.240126</td>
-<td style="text-align:right">0.131272</td>
-<td style="text-align:right">396×</td>
-<td style="text-align:right">2.7×</td>
+<td style="text-align:right">104 ns</td>
+<td style="text-align:right">342.65 µs</td>
+<td style="text-align:right">3,295×</td>
+<td style="text-align:right">49.39 µs</td>
+<td style="text-align:right">20.83 ms</td>
+<td style="text-align:right">1.43 ms</td>
+<td style="text-align:right">422×</td>
+<td style="text-align:right">29×</td>
 </tr>
 </tbody>
 </table>
-<p>Speedup columns compare the custom structure with its baseline on the same query sample. At small <code>n</code>, fixed async/query overhead dominates the SQL baselines. SQLite FTS5 is 2.7× slower than the custom inverted index at 100k on this single-token <code>LIMIT 20</code> workload and offers broader query features; the custom index wins on deterministic ranking without an SQL round-trip.</p>
+<p>Speedup columns compare the custom structure with its baseline on the same query sample. At small <code>n</code>, fixed async/query overhead dominates the SQL baselines. The FTS5 baseline returns BM25-ranked results (<code>MATCH ... ORDER BY rank LIMIT 20</code>), the same kind of ranked, limit-capped output the inverted index produces, so the comparison is like for like; SQLite FTS5 is ~29× slower than the custom inverted index at 100k on this single-token workload and offers broader query features, while the custom index wins on deterministic weighted ranking without an SQL round-trip. FTS5's search time grows more slowly with <code>n</code> than the custom index's (2.2× vs 3.0× from 10k to 100k), so the reported ratio is specific to this workload and these sizes.</p>
 <h3>24.4 Run-to-run spread at n = 100,000 (5 runs)</h3>
 <table>
 <thead>
@@ -1263,68 +1264,84 @@ AVL_INSERT(node, title, id) -&gt; (node, inserted):
 </thead>
 <tbody>
 <tr>
-<td>hash get (ms)</td>
-<td style="text-align:right">0.000075</td>
-<td style="text-align:right">0.000078</td>
-<td style="text-align:right">0.000009</td>
-<td style="text-align:right">0.000066</td>
-<td style="text-align:right">0.000091</td>
+<td>hash get</td>
+<td style="text-align:right">104 ns</td>
+<td style="text-align:right">106 ns</td>
+<td style="text-align:right">11 ns</td>
+<td style="text-align:right">92 ns</td>
+<td style="text-align:right">126 ns</td>
 </tr>
 <tr>
-<td>linear scan (ms)</td>
-<td style="text-align:right">0.251652</td>
-<td style="text-align:right">0.252923</td>
-<td style="text-align:right">0.015947</td>
-<td style="text-align:right">0.231732</td>
-<td style="text-align:right">0.272607</td>
+<td>linear scan</td>
+<td style="text-align:right">342.65 µs</td>
+<td style="text-align:right">345.93 µs</td>
+<td style="text-align:right">5.99 µs</td>
+<td style="text-align:right">339.15 µs</td>
+<td style="text-align:right">353.83 µs</td>
 </tr>
 <tr>
-<td>AVL get (ms)</td>
-<td style="text-align:right">0.001464</td>
-<td style="text-align:right">0.001477</td>
-<td style="text-align:right">0.000046</td>
-<td style="text-align:right">0.001416</td>
-<td style="text-align:right">0.001539</td>
+<td>AVL get</td>
+<td style="text-align:right">1.70 µs</td>
+<td style="text-align:right">1.80 µs</td>
+<td style="text-align:right">135 ns</td>
+<td style="text-align:right">1.69 µs</td>
+<td style="text-align:right">1.97 µs</td>
 </tr>
 <tr>
-<td>AVL range (ms)</td>
-<td style="text-align:right">0.015043</td>
-<td style="text-align:right">0.014964</td>
-<td style="text-align:right">0.000285</td>
-<td style="text-align:right">0.014615</td>
-<td style="text-align:right">0.015403</td>
+<td>AVL fold (key normalisation only)</td>
+<td style="text-align:right">839 ns</td>
+<td style="text-align:right">870 ns</td>
+<td style="text-align:right">58 ns</td>
+<td style="text-align:right">808 ns</td>
+<td style="text-align:right">943 ns</td>
 </tr>
 <tr>
-<td>trie prefix (ms)</td>
-<td style="text-align:right">0.358130</td>
-<td style="text-align:right">0.358374</td>
-<td style="text-align:right">0.000684</td>
-<td style="text-align:right">0.357569</td>
-<td style="text-align:right">0.359595</td>
+<td>AVL traversal (pre-folded keys only)</td>
+<td style="text-align:right">671 ns</td>
+<td style="text-align:right">716 ns</td>
+<td style="text-align:right">112 ns</td>
+<td style="text-align:right">631 ns</td>
+<td style="text-align:right">939 ns</td>
 </tr>
 <tr>
-<td>inverted single (ms)</td>
-<td style="text-align:right">0.048500</td>
-<td style="text-align:right">0.048569</td>
-<td style="text-align:right">0.000392</td>
-<td style="text-align:right">0.048019</td>
-<td style="text-align:right">0.049137</td>
+<td>AVL range</td>
+<td style="text-align:right">18.74 µs</td>
+<td style="text-align:right">19.31 µs</td>
+<td style="text-align:right">2.73 µs</td>
+<td style="text-align:right">16.48 µs</td>
+<td style="text-align:right">24.50 µs</td>
 </tr>
 <tr>
-<td>SQL LIKE (ms)</td>
-<td style="text-align:right">19.240126</td>
-<td style="text-align:right">19.296907</td>
-<td style="text-align:right">0.127559</td>
-<td style="text-align:right">19.213667</td>
-<td style="text-align:right">19.550297</td>
+<td>trie prefix</td>
+<td style="text-align:right">494.19 µs</td>
+<td style="text-align:right">466.88 µs</td>
+<td style="text-align:right">51.69 µs</td>
+<td style="text-align:right">390.72 µs</td>
+<td style="text-align:right">521.47 µs</td>
 </tr>
 <tr>
-<td>SQLite FTS5 (ms)</td>
-<td style="text-align:right">0.131272</td>
-<td style="text-align:right">0.132712</td>
-<td style="text-align:right">0.003819</td>
-<td style="text-align:right">0.128762</td>
-<td style="text-align:right">0.138912</td>
+<td>inverted single</td>
+<td style="text-align:right">50.23 µs</td>
+<td style="text-align:right">51.30 µs</td>
+<td style="text-align:right">2.22 µs</td>
+<td style="text-align:right">49.02 µs</td>
+<td style="text-align:right">54.86 µs</td>
+</tr>
+<tr>
+<td>SQL LIKE</td>
+<td style="text-align:right">20.83 ms</td>
+<td style="text-align:right">20.55 ms</td>
+<td style="text-align:right">456.86 µs</td>
+<td style="text-align:right">19.74 ms</td>
+<td style="text-align:right">21.00 ms</td>
+</tr>
+<tr>
+<td>SQLite FTS5 (ranked)</td>
+<td style="text-align:right">1.43 ms</td>
+<td style="text-align:right">1.46 ms</td>
+<td style="text-align:right">77.14 µs</td>
+<td style="text-align:right">1.37 ms</td>
+<td style="text-align:right">1.58 ms</td>
 </tr>
 <tr>
 <td>AVL height (levels)</td>
@@ -1339,11 +1356,11 @@ AVL_INSERT(node, title, id) -&gt; (node, inserted):
 <p>The full spread table for every size and metric is in <code>benchmarks/benchmark_spread.csv</code>.</p>
 <h3>24.5 Interpretation</h3>
 <ul>
-<li>Hash lookup stays constant across four orders of magnitude and is 3,355× faster than a linear ISBN scan at 100,000 books.</li>
-<li>AVL get stays logarithmic; height 20 at 100,000 keys is below the AVL bound of about 24.</li>
-<li>Trie prefix time grows with the number of matches under the prefix (&quot;the&quot; matches many more titles at 100k): 0.029 ms → 0.358 ms.</li>
-<li>Single-token search takes 0.0485 ms at 100k: 396× faster than SQL <code>LIKE</code> and about 2.7× faster than SQLite FTS5 on the sampled workload.</li>
-<li>Insert costs reflect building each structure from scratch: hash is cheapest; AVL pays for balancing, the trie for prefix structure, and the inverted index for tokenizing and postings.</li>
+<li>Hash lookup stays within one order of magnitude (30 ns → 104 ns) across three orders of magnitude of <code>n</code>; the rise reflects cache misses once the table outgrows the CPU caches, so &quot;average O(1)&quot; remains fair. It is 3,295× faster than a linear ISBN scan at 100,000 books.</li>
+<li>The measured AVL height stays within the AVL bound (height 20 at 100,000 keys vs the bound of about 24). Per-lookup time is dominated by the fixed Unicode-folding cost (~0.8–1.7 µs) rather than the traversal, which grows 101 ns → 671 ns over the measured sizes.</li>
+<li>Trie prefix time grows with the number of matches under the prefix (&quot;the&quot; matches many more titles at 100k): 33 µs → 494 µs. The prefix workload samples 3–16 character prefixes of random titles with the same distribution at every size; the jumpiness at small <code>n</code> comes from varying match counts and cache effects, not a changing workload.</li>
+<li>Single-token search takes 50.23 µs at 100k: 422× faster than SQL <code>LIKE</code> and about 29× faster than ranked SQLite FTS5 on the sampled workload.</li>
+<li>Insert costs reflect building each structure from scratch: hash is cheapest (~0.28 µs/book at 100k); AVL pays for node allocation, key/title cloning and rebalancing (~16 µs/book, of which folding is only ~0.9 µs); the trie pays for prefix structure; and the inverted index for tokenizing and postings.</li>
 </ul>
 <h3>24.6 Demo dataset</h3>
 <p>The seeded <code>librarian.sqlite3</code> contains 100,000 enriched books (126,506 subject links), 120 demo patrons, 17,953 copies across 10,000 books, 2,206 real loans, 223 fines, 25 holds and 5,881 time-decayed co-borrow edges rebuilt from those loans. The SQLite file is about 46 MB.</p>
@@ -1352,17 +1369,17 @@ AVL_INSERT(node, title, id) -&gt; (node, inserted):
 <li><strong>Signup verification delivery:</strong> the six-digit code is printed to the server console, not sent by email/SMS; it is requested only at signup. Login is email + password.</li>
 <li><strong>Single-node architecture:</strong> SQLite plus process-local indices. CLI or external edits require a catalogue refresh; no multi-instance consistency or distributed cache.</li>
 <li><strong>Hand-written DSA scope:</strong> five catalogue structures plus the two-stack FIFO queue and stable merge sort are custom; the LRU cache uses the <code>lru</code> crate, the graph uses standard Rust collections, and there is no standalone linked list.</li>
-<li><strong>Search semantics:</strong> deterministic weighted token matching without stemming, fuzzy matching or IDF. The FTS5 baseline measures raw token match with <code>LIMIT 20</code>, not FTS5 ranking features.</li>
+<li><strong>Search semantics:</strong> deterministic weighted token matching without stemming, fuzzy matching or IDF. The FTS5 baseline measures BM25-ranked search (<code>MATCH ... ORDER BY rank LIMIT 20</code>) so both sides return ranked, limit-capped results; the SQL <code>LIKE</code> baseline is an unranked naive scan.</li>
 <li><strong>Cover images:</strong> thumbnails depend on Open Library; failures fall back to a monogram.</li>
 <li><strong>Frontend verification:</strong> the production build and TypeScript check pass and screenshots were captured with Playwright, but there is no automated E2E suite in CI.</li>
 <li><strong>Analytics</strong> use SQL aggregates; the DSA showcase is exposed through <code>/api/stats</code>, search, range, recommendations and benchmarks.</li>
 <li><strong>Pagination</strong> uses offset/limit rather than keyset cursors.</li>
 <li><strong>No payment processing:</strong> staff mark fines paid or waived.</li>
-<li><strong>Benchmark scope:</strong> one machine, 5 runs, 200 sampled baseline queries, SQLite baselines in memory; absolute timings vary by hardware.</li>
+<li><strong>Benchmark scope:</strong> one machine, 5 runs, 200 sampled baseline queries, SQLite baselines in memory; absolute timings vary by hardware and background load across sessions (e.g. hash lookup medians ranged 75–104 ns across reruns at n=100,000).</li>
 </ul>
 <hr />
 <h2>25. Conclusion and Future Scope</h2>
-<p>The project delivers a working library management system in which each data structure serves a concrete operation: ISBN lookup uses the hash table, ordered browsing and ranges use the AVL tree, autocomplete uses the trie, full-text search uses the inverted index, and recommendations use the decayed co-borrow graph. On 100,000 books the five-run medians confirm the expected asymptotics, with 3,355× over a linear ISBN scan, 396× over SQL <code>LIKE</code> and 2.7× over SQLite FTS5. The 78 automated tests cover the structures, circulation policy (including reserved hold pickup), authentication, rate limiting and HTTP behaviour; the frontend production build passes.</p>
+<p>The project delivers a working library management system in which each data structure serves a concrete operation: ISBN lookup uses the hash table, ordered browsing and ranges use the AVL tree, autocomplete uses the trie, full-text search uses the inverted index, and recommendations use the decayed co-borrow graph. On 100,000 books the five-run medians confirm the expected asymptotics, with 3,295× over a linear ISBN scan, 422× over SQL <code>LIKE</code> and 29× over ranked SQLite FTS5. The 78 automated tests cover the structures, circulation policy (including reserved hold pickup), authentication, rate limiting and HTTP behaviour; the frontend production build passes.</p>
 <p>Future work:</p>
 <ol>
 <li>Deliver the signup verification code by email/SMS and add a login-time second factor if required.</li>

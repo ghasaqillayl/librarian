@@ -143,6 +143,22 @@ impl AvlTree {
         None
     }
 
+    /// Traversal-only exact lookup on an already-folded key. Exists so the
+    /// benchmark can time key folding and tree traversal separately: the
+    /// per-operation cost of `get` is dominated by the fixed `fold_key` cost,
+    /// not by the O(log n) walk.
+    pub fn get_folded(&self, folded: &str) -> Option<i32> {
+        let mut node = self.root.as_deref();
+        while let Some(n) = node {
+            match folded.cmp(&n.key) {
+                Ordering::Equal => return n.ids.first().copied(),
+                Ordering::Greater => node = n.right.as_deref(),
+                Ordering::Less => node = n.left.as_deref(),
+            }
+        }
+        None
+    }
+
     /// All ids stored under an accent-insensitive title (empty if absent).
     pub fn get_all(&self, key: &str) -> Vec<i32> {
         let folded = fold_key(key);
@@ -464,6 +480,18 @@ mod tests {
         let mut sorted = ["Dune", "Alpha", "Zebra", " Neuromancer"].to_vec();
         sorted.sort_by_key(|s| fold_key(s));
         assert_eq!(keys, sorted);
+    }
+
+    #[test]
+    fn get_folded_matches_get_on_prefolded_keys() {
+        let mut t = AvlTree::new();
+        for (i, title) in ["Dune", "Neuromancer", "Éclair"].iter().enumerate() {
+            t.insert(*title, i as i32);
+        }
+        for title in ["Dune", "neuromancer", "eclair", "Missing"] {
+            let folded = fold_key(title);
+            assert_eq!(t.get_folded(&folded), t.get(title), "for {title:?}");
+        }
     }
 
     #[test]

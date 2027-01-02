@@ -83,6 +83,10 @@ struct Row {
     hash_get: f64,
     avl_insert: f64,
     avl_get: f64,
+    /// Per-operation nanoseconds spent in `fold_key` alone.
+    avl_fold_ns: f64,
+    /// Per-operation nanoseconds of pure AVL traversal on pre-folded keys.
+    avl_tree_ns: f64,
     avl_height: i32,
     trie_contains: f64,
     hash_miss: f64,
@@ -107,6 +111,27 @@ fn ms(d: Duration) -> f64 {
 
 fn per_op_ms(d: Duration, ops: usize) -> f64 {
     if ops == 0 { 0.0 } else { ms(d) / ops as f64 }
+}
+
+fn ns_per_op(d: Duration, ops: usize) -> f64 {
+    if ops == 0 {
+        0.0
+    } else {
+        d.as_secs_f64() * 1e9 / ops as f64
+    }
+}
+
+/// Human-friendly duration for report tables: the input is milliseconds and
+/// the output picks ns / µs / ms so values never print as `0.000030 ms`.
+fn fmt_time(value_ms: f64) -> String {
+    let ns = value_ms * 1e6;
+    if ns < 1_000.0 {
+        format!("{ns:.0} ns")
+    } else if ns < 1_000_000.0 {
+        format!("{:.2} µs", ns / 1_000.0)
+    } else {
+        format!("{:.2} ms", value_ms)
+    }
 }
 
 fn usage() -> String {
@@ -471,6 +496,21 @@ fn run(books: &[Book], n: usize, queries: usize) -> Row {
     let avl_range = per_op_ms(t.elapsed(), range_queries.len());
     assert_eq!(avl.size(), n);
 
+    // Split the AVL lookup cost into Unicode folding vs. tree traversal: the
+    // senior review flagged that flat per-op times suggest a fixed cost hides
+    // the logarithmic walk. Pre-folded keys go through `get_folded`.
+    let folded_keys: Vec<String> = titles.iter().map(|t| librarian::fold_key(t)).collect();
+    let t = Instant::now();
+    for title in &titles {
+        black_box(librarian::fold_key(black_box(title)));
+    }
+    let avl_fold_ns = ns_per_op(t.elapsed(), titles.len());
+    let t = Instant::now();
+    for key in &folded_keys {
+        black_box(avl.get_folded(black_box(key)));
+    }
+    let avl_tree_ns = ns_per_op(t.elapsed(), folded_keys.len());
+
     let mut index = InvertedIndex::new();
     let t = Instant::now();
     for (i, book) in slice.iter().enumerate() {
@@ -503,6 +543,8 @@ fn run(books: &[Book], n: usize, queries: usize) -> Row {
         hash_get,
         avl_insert,
         avl_get,
+        avl_fold_ns,
+        avl_tree_ns,
         avl_height: avl.height(),
         trie_contains,
         hash_miss,
@@ -522,21 +564,23 @@ fn run(books: &[Book], n: usize, queries: usize) -> Row {
 }
 
 const METRICS: &[(&str, fn(&Row) -> f64)] = &[
-    ("trie_insert_ms", |r| r.trie_insert),
-    ("trie_prefix_ms", |r| r.trie_prefix),
-    ("hash_insert_ms", |r| r.hash_insert),
-    ("hash_get_ms", |r| r.hash_get),
-    ("avl_insert_ms", |r| r.avl_insert),
-    ("avl_get_ms", |r| r.avl_get),
+    ("trie_insert", |r| r.trie_insert),
+    ("trie_prefix", |r| r.trie_prefix),
+    ("hash_insert", |r| r.hash_insert),
+    ("hash_get", |r| r.hash_get),
+    ("avl_insert", |r| r.avl_insert),
+    ("avl_get", |r| r.avl_get),
+    ("avl_fold_ns", |r| r.avl_fold_ns / 1e6),
+    ("avl_tree_ns", |r| r.avl_tree_ns / 1e6),
     ("avl_height_levels", |r| r.avl_height as f64),
-    ("trie_contains_ms", |r| r.trie_contains),
-    ("hash_miss_ms", |r| r.hash_miss),
-    ("avl_miss_ms", |r| r.avl_miss),
-    ("avl_range_ms", |r| r.avl_range),
-    ("index_insert_ms", |r| r.index_insert),
-    ("index_search_ms", |r| r.index_search),
-    ("index_search_two_ms", |r| r.index_search_two),
-    ("index_miss_ms", |r| r.index_miss),
+    ("trie_contains", |r| r.trie_contains),
+    ("hash_miss", |r| r.hash_miss),
+    ("avl_miss", |r| r.avl_miss),
+    ("avl_range", |r| r.avl_range),
+    ("index_insert", |r| r.index_insert),
+    ("index_search", |r| r.index_search),
+    ("index_search_two", |r| r.index_search_two),
+    ("index_miss", |r| r.index_miss),
 ];
 
 #[derive(Clone, Copy)]
@@ -589,6 +633,8 @@ fn median_row(rows: &[Row]) -> Row {
     out.hash_get = median_of(rows, |r| r.hash_get);
     out.avl_insert = median_of(rows, |r| r.avl_insert);
     out.avl_get = median_of(rows, |r| r.avl_get);
+    out.avl_fold_ns = median_of(rows, |r| r.avl_fold_ns);
+    out.avl_tree_ns = median_of(rows, |r| r.avl_tree_ns);
     out.avl_height = median_of(rows, |r| r.avl_height as f64) as i32;
     out.trie_contains = median_of(rows, |r| r.trie_contains);
     out.hash_miss = median_of(rows, |r| r.hash_miss);
@@ -708,7 +754,11 @@ fn measure_baselines(books: &[Book], n: usize, sample_count: usize, runs: usize)
             Ok(pool) => {
                 let like_sql = "SELECT id FROM books WHERE title LIKE ? OR author LIKE ? \
                                 OR isbn LIKE ? OR subjects LIKE ? LIMIT 20";
-                let fts_sql = "SELECT rowid FROM books_fts WHERE books_fts MATCH ? LIMIT 20";
+                // `ORDER BY rank` makes FTS5 return BM25-ranked results, the
+                // same kind of ranked, limit-capped output the inverted index
+                // produces, so the comparison is like for like.
+                let fts_sql =
+                    "SELECT rowid FROM books_fts WHERE books_fts MATCH ? ORDER BY rank LIMIT 20";
                 let mut likes = Vec::with_capacity(runs);
                 let mut fts = Vec::with_capacity(runs);
                 for _ in 0..runs {
@@ -766,16 +816,24 @@ struct SpreadRow {
 fn spread_csv(rows: &[SpreadRow]) -> String {
     let mut out = String::from("n,metric,runs,median,mean,stddev,min,max\n");
     for row in rows {
+        let fmt = |v: f64| {
+            if row.metric == "avl_height_levels" {
+                format!("{v:.0}")
+            } else {
+                // METRICS values are milliseconds; render in ns/µs/ms.
+                fmt_time(v)
+            }
+        };
         out.push_str(&format!(
-            "{},{},{},{:.6},{:.6},{:.6},{:.6},{:.6}\n",
+            "{},{},{},{},{},{},{},{}\n",
             row.n,
             row.metric,
             row.stats.runs,
-            row.stats.median,
-            row.stats.mean,
-            row.stats.stdev,
-            row.stats.min,
-            row.stats.max
+            fmt(row.stats.median),
+            fmt(row.stats.mean),
+            fmt(row.stats.stdev),
+            fmt(row.stats.min),
+            fmt(row.stats.max)
         ));
     }
     out
@@ -845,26 +903,29 @@ fn hardware_summary() -> String {
 
 fn csv(rows: &[Row]) -> String {
     let mut out = String::from(
-        "n,trie_insert_ms,trie_prefix_ms,hash_insert_ms,hash_get_ms,avl_insert_ms,avl_get_ms,\
-         avl_height,trie_contains_ms,hash_miss_ms,avl_miss_ms,avl_range_ms,index_insert_ms,\
-         index_search_ms,index_search_two_ms,index_miss_ms,linear_scan_ms,sqlite_like_ms,\
-         sqlite_fts5_ms,inverted_sampled_ms,baseline_queries,runs\n",
+        "n,trie_insert,trie_prefix,hash_insert,hash_get,avl_insert,avl_get,avl_fold,\
+         avl_tree,avl_height,trie_contains,hash_miss,avl_range,index_insert,index_search,\
+         index_search_two,index_miss,linear_scan,sqlite_like,sqlite_fts5,inverted_sampled,\
+         baseline_queries,runs\n",
     );
     for r in rows {
-        out.push_str(&format!(
-            "{},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},\
-             {:.6},{:.6},{:.6},{:.6},{},{}\n",
-            r.n,
+        // Durations print in human units (ns/µs/ms) instead of fractional ms.
+        let cells = [
             r.trie_insert,
             r.trie_prefix,
             r.hash_insert,
             r.hash_get,
             r.avl_insert,
             r.avl_get,
-            r.avl_height,
+            r.avl_fold_ns / 1e6,
+            r.avl_tree_ns / 1e6,
+        ]
+        .iter()
+        .map(|&v| fmt_time(v))
+        .collect::<Vec<_>>();
+        let cells2 = [
             r.trie_contains,
             r.hash_miss,
-            r.avl_miss,
             r.avl_range,
             r.index_insert,
             r.index_search,
@@ -874,6 +935,33 @@ fn csv(rows: &[Row]) -> String {
             r.sql_like,
             r.sqlite_fts5,
             r.inverted_sampled,
+        ]
+        .iter()
+        .map(|&v| fmt_time(v))
+        .collect::<Vec<_>>();
+        out.push_str(&format!(
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
+            r.n,
+            cells[0],
+            cells[1],
+            cells[2],
+            cells[3],
+            cells[4],
+            cells[5],
+            cells[6],
+            cells[7],
+            r.avl_height,
+            cells2[0],
+            cells2[1],
+            cells2[2],
+            cells2[3],
+            cells2[4],
+            cells2[5],
+            cells2[6],
+            cells2[7],
+            cells2[8],
+            cells2[9],
+            cells2[10],
             r.baseline_queries,
             r.runs
         ));
@@ -1220,7 +1308,19 @@ fn complexity_html() -> String {
          k = returned range/limit results; t = query/insert token count; S = posting-list length; \
          C = candidate matches; T = stored book-token pairs. \
          AVL height bound: approximately 1.44 log2(n+2) - 0.33; at n = 100,000 the bound is about 24 levels, \
-         so a measured height of 20 is within the bound.</p>",
+         so a measured height of 20 is within the bound. \
+         Durations are shown in ns/µs/ms rather than fractional milliseconds.</p>\
+         <p class=\"note\">Measurement caveats: the AVL lookup cost is dominated by a fixed \
+         Unicode-folding cost that hides the O(log n) traversal - the fold-only and \
+         traversal-only columns (avl_fold_ns / avl_tree_ns) separate the two. AVL insert pays \
+         the same folding cost per book plus node allocation and rebalancing, which is why it \
+         is slower per insert than the hash index. The FTS5 baseline uses MATCH with ORDER BY \
+         rank and LIMIT 20, matching the ranked, limit-capped output of the inverted index; \
+         SQL LIKE is an unranked naive baseline. FTS5's search time grows far more slowly with \
+         n than the custom index's, so the reported FTS5 speedup holds only at the measured \
+         sizes and may reverse at larger n. Trie prefix queries sample 3-16 character prefixes \
+         of random titles with the same distribution at every size; the jumpiness at small n \
+         comes from varying match counts under each prefix, not from a changing workload.</p>",
     );
     out
 }
@@ -1404,10 +1504,10 @@ fn main() {
             row.baseline_queries = baseline.samples;
             row.runs = cfg.runs;
             for (metric_name, stats) in [
-                ("linear_scan_ms", baseline.linear_scan),
-                ("sqlite_like_ms", baseline.sql_like),
-                ("sqlite_fts5_ms", baseline.sqlite_fts5),
-                ("inverted_sampled_ms", baseline.inverted_sampled),
+                ("linear_scan", baseline.linear_scan),
+                ("sqlite_like", baseline.sql_like),
+                ("sqlite_fts5", baseline.sqlite_fts5),
+                ("inverted_sampled", baseline.inverted_sampled),
             ] {
                 spreads.push(SpreadRow {
                     n,
@@ -1416,13 +1516,18 @@ fn main() {
                 });
             }
             println!(
-                "n={n:<7} hash={:.6}ms linear={:.6}ms avl={:.6}ms index={:.6}ms like={:.6}ms fts5={:.6}ms ({} runs, {} baseline q)",
-                row.hash_get,
-                row.linear_scan,
-                row.avl_get,
-                row.index_search,
-                row.sql_like,
-                row.sqlite_fts5,
+                "n={n:<7} hash={} linear={} avl={} index={} like={} fts5={}",
+                fmt_time(row.hash_get),
+                fmt_time(row.linear_scan),
+                fmt_time(row.avl_get),
+                fmt_time(row.index_search),
+                fmt_time(row.sql_like),
+                fmt_time(row.sqlite_fts5),
+            );
+            println!(
+                "         fold={} traversal={} ({} runs, {} baseline q)",
+                fmt_time(row.avl_fold_ns / 1e6),
+                fmt_time(row.avl_tree_ns / 1e6),
                 cfg.runs,
                 baseline.samples
             );

@@ -20,7 +20,7 @@ A library management system written in Rust: a command-line tool, an Axum HTTP A
 
 The application also covers physical copies, loans, renewals, holds with a reserved copy for pickup, overdue fines and a time-decayed co-borrow projection. Accounts use Argon2id passwords, zxcvbn strength checks, a signup verification code (printed to the server console), staff approval and role-based access.
 
-On 100,000 books, the median of five benchmark runs is 0.000075 ms for hash lookup, 0.001464 ms for AVL lookup and 0.0485 ms for single-token search, with AVL height 20. Baselines show a 3,355× advantage over a linear ISBN scan, 396× over SQL `LIKE` and 2.7× over SQLite FTS5 on the sampled queries. 78 automated tests and the frontend production build pass.
+On 100,000 books, the median of five benchmark runs is 104 ns for hash lookup, 1.70 µs for AVL lookup and 50.23 µs for single-token search, with AVL height 20. Baselines show a 3,295× advantage over a linear ISBN scan, 422× over SQL `LIKE` and 29× over ranked SQLite FTS5 on the sampled queries. 78 automated tests and the frontend production build pass.
 
 **Keywords:** data structures, algorithms, AVL tree, hash table, trie, inverted index, graph, Rust, SQLite, React
 
@@ -146,7 +146,7 @@ Notes:
 
 Conventions: `n` = indexed books; `L` = key length; `P` = prefix length; `M` = matches under prefix; `k` = returned range/limit; `t` = query tokens; `S` = posting-list length; `C` = candidate matches; `V`, `E` = graph nodes/edges.
 
-AVL height at 100,000 keys is 20, within the AVL bound `height ≤ 1.44 · log₂(n + 2) − 0.33 ≈ 24`. Trie prefix time grows with the number of matches under the prefix, since a prefix matches more entries as the catalogue grows (0.029 ms at 100 books to 0.358 ms at 100,000).
+AVL height at 100,000 keys is 20, within the AVL bound `height ≤ 1.44 · log₂(n + 2) − 0.33 ≈ 24`. Per-operation AVL lookup time is dominated by a fixed Unicode-folding cost (~0.8–1.7 µs, flat across sizes) rather than the tree walk, which grows from 101 ns at n=100 to 671 ns at 100,000 — the logarithmic traversal is real but hidden under the folding cost (see the `avl_fold` / `avl_tree` split in `benchmark_results.csv`). Trie prefix time grows with the number of matches under the prefix, since a prefix matches more entries as the catalogue grows (33 µs at 100 books to 494 µs at 100,000).
 
 ---
 
@@ -216,7 +216,7 @@ cd frontend && npm run build                    # TypeScript check + production 
 
 ## 15. Non-Functional Requirements
 
-- **Performance:** On 100,000 books (median of five release runs): ISBN get 0.000075 ms, AVL get 0.001464 ms, AVL range 0.015043 ms, trie prefix 0.358130 ms, single-token search 0.048500 ms, inverted miss 0.001467 ms. AVL height 20. Baselines at the same size: linear ISBN scan 0.251652 ms (3,355× slower), SQL `LIKE` 19.240126 ms (396× slower), SQLite FTS5 0.131272 ms (2.7× slower). Results in `benchmarks/benchmark_results.csv`, `benchmark_spread.csv` and `benchmark_report.html`.
+- **Performance:** On 100,000 books (median of five release runs): ISBN get 104 ns, AVL get 1.70 µs, AVL range 18.74 µs, trie prefix 494.19 µs, single-token search 50.23 µs, inverted miss 1.60 µs. AVL height 20. Baselines at the same size: linear ISBN scan 342.65 µs (3,295× slower), SQL `LIKE` 20.83 ms (422× slower), ranked SQLite FTS5 1.43 ms (29× slower). Results in `benchmarks/benchmark_results.csv`, `benchmark_spread.csv` and `benchmark_report.html`.
 - **Reliability:** 78 tests pass (72 unit, 3 circulation integration, 3 HTTP API). Errors return JSON envelopes; circulation writes run in SQLite transactions; constraints enforce unique ISBNs, valid statuses, one active loan per copy and `a < b` edges.
 - **Security:** Argon2id passwords; zxcvbn score ≥ 3 (patrons) and ≥ 4 (staff/admin); signup code stored hashed with 5-minute expiry and 5 attempts; session tokens stored as SHA-256 hashes in `HttpOnly; SameSite=Lax` cookies (7 days); role extractors on staff/admin routes; `signup`, `login`, `verify-email` and `resend-verification` are rate-limited (burst 10, one token per 90 s); SQL uses bound parameters.
 - **Maintainability:** One module per concern (`core`, `domain/*`, `storage`, `server`, `structs`, `bin`), numbered migrations, unit tests beside each structure.
@@ -730,54 +730,58 @@ The interactive benchmark report is at `benchmarks/benchmark_report.html`; media
 
 - **Hardware:** Windows x86_64, Intel Core i7-9850H @ 2.60 GHz, 12 logical CPUs, 31.8 GB RAM, Rust 1.98.0 release build (`benchmarks/benchmark_hardware.txt`).
 - **Dataset:** enriched Open Library CSV, sizes 100 → 100,000; 2,000 query samples per size.
-- **Runs:** 5 runs per size. `benchmark_results.csv` stores medians; `benchmark_spread.csv` stores runs, median, mean, standard deviation, min and max. Lookup columns are per-operation milliseconds; insert columns are total milliseconds to build the structure.
-- **Baselines:** 200 sampled queries per size (100 at n=100) over the same query set: linear ISBN scan; SQLite `LIKE` (`%term%` over title/author/isbn/subjects, `LIMIT 20`) on an in-memory table; SQLite FTS5 (`MATCH`, `LIMIT 20`) on an in-memory FTS5 table; hand-written inverted index search on the same tokens. Database setup is excluded from query latency; timings include execution and fetching up to 20 rows through `sqlx`.
+- **Runs:** 5 runs per size. `benchmark_results.csv` stores medians; `benchmark_spread.csv` stores runs, median, mean, standard deviation, min and max. Per-operation columns are shown in ns/µs; insert columns are total time to build the structure.
+- **Baselines:** 200 sampled queries per size (100 at n=100) over the same query set: linear ISBN scan; SQLite `LIKE` (`%term%` over title/author/isbn/subjects, `LIMIT 20`) on an in-memory table; SQLite FTS5 (`MATCH`, `ORDER BY rank`, `LIMIT 20`) on an in-memory FTS5 table, returning BM25-ranked results so the comparison with the ranked inverted index is like for like; hand-written inverted index search on the same tokens. Database setup is excluded from query latency; timings include execution and fetching up to 20 rows through `sqlx`.
 
 ### 24.2 Main benchmark results (median of 5 runs)
 
-| n | Hash get (ms) | AVL get (ms) | Trie prefix (ms) | Inverted single (ms) | Inverted two-token (ms) | AVL height | Hash insert total (ms) | AVL insert total (ms) | Trie insert total (ms) | Inverted insert total (ms) |
+| n | Hash get | AVL get | Trie prefix | Inverted single | Inverted two-token | AVL height | Hash insert total | AVL insert total | Trie insert total | Inverted insert total |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 100 | 0.000030 | 0.001672 | 0.029105 | 0.000991 | 0.001284 | 8 | 0.0223 | 1.1367 | 1.0891 | 1.0730 |
-| 1,000 | 0.000031 | 0.001085 | 0.015048 | 0.001727 | 0.001459 | 12 | 0.1415 | 9.2011 | 5.1850 | 9.3035 |
-| 10,000 | 0.000077 | 0.001194 | 0.155142 | 0.012499 | 0.002571 | 16 | 1.2970 | 122.5054 | 49.8199 | 101.4942 |
-| 100,000 | 0.000075 | 0.001464 | 0.358130 | 0.048500 | 0.007194 | 20 | 21.9761 | 1493.9555 | 483.5531 | 963.9134 |
+| 100 | 30 ns | 1.75 µs | 33.13 µs | 1.11 µs | 1.36 µs | 8 | 16.0 µs | 1.21 ms | 1.13 ms | 1.09 ms |
+| 1,000 | 36 ns | 1.24 µs | 20.63 µs | 1.95 µs | 1.77 µs | 12 | 155.9 µs | 11.39 ms | 6.75 ms | 10.22 ms |
+| 10,000 | 62 ns | 1.25 µs | 183.29 µs | 13.14 µs | 3.12 µs | 16 | 1.47 ms | 132.83 ms | 56.70 ms | 116.34 ms |
+| 100,000 | 104 ns | 1.70 µs | 494.19 µs | 50.23 µs | 9.62 µs | 20 | 27.63 ms | 1.63 s | 620.48 ms | 1.15 s |
 
-At 100,000 rows: hash miss 0.000058 ms, AVL miss 0.000734 ms, inverted miss 0.001467 ms, AVL range 0.015043 ms, trie contains 0.002872 ms.
+At 100,000 rows: hash miss 116 ns, AVL miss 1.60 µs, inverted miss 1.60 µs, AVL range 18.74 µs, trie contains 3.58 µs.
+
+The AVL lookup split separates the two costs inside every lookup: folding the key takes a flat 0.84–1.7 µs at every size (NFKD normalisation dominates), while pure tree traversal on pre-folded keys grows 101 ns → 671 ns from n=100 to 100,000, consistent with O(log n) plus cache misses. AVL insert is ~16 µs per book, of which folding is only ~0.9 µs; the remainder is node allocation, cloning the key/title pair and rebalancing.
 
 ### 24.3 Baseline comparison (median of 5 runs, per query)
 
-| n | Hash get (ms) | Linear scan (ms) | Speedup | Inverted sampled (ms) | SQL LIKE (ms) | FTS5 (ms) | vs LIKE | vs FTS5 |
+| n | Hash get | Linear scan | Speedup | Inverted sampled | SQL LIKE | FTS5 (ranked) | vs LIKE | vs FTS5 |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 100 | 0.000030 | 0.000187 | 6× | 0.000938 | 0.124363 | 0.087677 | 133× | 93× |
-| 1,000 | 0.000031 | 0.001641 | 53× | 0.002142 | 0.400406 | 0.081952 | 187× | 38× |
-| 10,000 | 0.000077 | 0.018403 | 239× | 0.016477 | 2.805637 | 0.115858 | 170× | 7× |
-| 100,000 | 0.000075 | 0.251652 | 3,355× | 0.048664 | 19.240126 | 0.131272 | 396× | 2.7× |
+| 100 | 30 ns | 171 ns | 6× | 962 ns | 152.57 µs | 175.00 µs | 159× | 182× |
+| 1,000 | 36 ns | 1.84 µs | 51× | 1.85 µs | 477.99 µs | 177.59 µs | 258× | 96× |
+| 10,000 | 62 ns | 19.56 µs | 315× | 16.24 µs | 3.23 ms | 650.71 µs | 199× | 40× |
+| 100,000 | 104 ns | 342.65 µs | 3,295× | 49.39 µs | 20.83 ms | 1.43 ms | 422× | 29× |
 
-Speedup columns compare the custom structure with its baseline on the same query sample. At small `n`, fixed async/query overhead dominates the SQL baselines. SQLite FTS5 is 2.7× slower than the custom inverted index at 100k on this single-token `LIMIT 20` workload and offers broader query features; the custom index wins on deterministic ranking without an SQL round-trip.
+Speedup columns compare the custom structure with its baseline on the same query sample. At small `n`, fixed async/query overhead dominates the SQL baselines. The FTS5 baseline returns BM25-ranked results (`MATCH ... ORDER BY rank LIMIT 20`), the same kind of ranked, limit-capped output the inverted index produces, so the comparison is like for like; SQLite FTS5 is ~29× slower than the custom inverted index at 100k on this single-token workload and offers broader query features, while the custom index wins on deterministic weighted ranking without an SQL round-trip. FTS5's search time grows more slowly with `n` than the custom index's (2.2× vs 3.0× from 10k to 100k), so the reported ratio is specific to this workload and these sizes.
 
 ### 24.4 Run-to-run spread at n = 100,000 (5 runs)
 
 | Metric | Median | Mean | Std dev | Min | Max |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| hash get (ms) | 0.000075 | 0.000078 | 0.000009 | 0.000066 | 0.000091 |
-| linear scan (ms) | 0.251652 | 0.252923 | 0.015947 | 0.231732 | 0.272607 |
-| AVL get (ms) | 0.001464 | 0.001477 | 0.000046 | 0.001416 | 0.001539 |
-| AVL range (ms) | 0.015043 | 0.014964 | 0.000285 | 0.014615 | 0.015403 |
-| trie prefix (ms) | 0.358130 | 0.358374 | 0.000684 | 0.357569 | 0.359595 |
-| inverted single (ms) | 0.048500 | 0.048569 | 0.000392 | 0.048019 | 0.049137 |
-| SQL LIKE (ms) | 19.240126 | 19.296907 | 0.127559 | 19.213667 | 19.550297 |
-| SQLite FTS5 (ms) | 0.131272 | 0.132712 | 0.003819 | 0.128762 | 0.138912 |
+| hash get | 104 ns | 106 ns | 11 ns | 92 ns | 126 ns |
+| linear scan | 342.65 µs | 345.93 µs | 5.99 µs | 339.15 µs | 353.83 µs |
+| AVL get | 1.70 µs | 1.80 µs | 135 ns | 1.69 µs | 1.97 µs |
+| AVL fold (key normalisation only) | 839 ns | 870 ns | 58 ns | 808 ns | 943 ns |
+| AVL traversal (pre-folded keys only) | 671 ns | 716 ns | 112 ns | 631 ns | 939 ns |
+| AVL range | 18.74 µs | 19.31 µs | 2.73 µs | 16.48 µs | 24.50 µs |
+| trie prefix | 494.19 µs | 466.88 µs | 51.69 µs | 390.72 µs | 521.47 µs |
+| inverted single | 50.23 µs | 51.30 µs | 2.22 µs | 49.02 µs | 54.86 µs |
+| SQL LIKE | 20.83 ms | 20.55 ms | 456.86 µs | 19.74 ms | 21.00 ms |
+| SQLite FTS5 (ranked) | 1.43 ms | 1.46 ms | 77.14 µs | 1.37 ms | 1.58 ms |
 | AVL height (levels) | 20 | 20 | 0 | 20 | 20 |
 
 The full spread table for every size and metric is in `benchmarks/benchmark_spread.csv`.
 
 ### 24.5 Interpretation
 
-- Hash lookup stays constant across four orders of magnitude and is 3,355× faster than a linear ISBN scan at 100,000 books.
-- AVL get stays logarithmic; height 20 at 100,000 keys is below the AVL bound of about 24.
-- Trie prefix time grows with the number of matches under the prefix ("the" matches many more titles at 100k): 0.029 ms → 0.358 ms.
-- Single-token search takes 0.0485 ms at 100k: 396× faster than SQL `LIKE` and about 2.7× faster than SQLite FTS5 on the sampled workload.
-- Insert costs reflect building each structure from scratch: hash is cheapest; AVL pays for balancing, the trie for prefix structure, and the inverted index for tokenizing and postings.
+- Hash lookup stays within one order of magnitude (30 ns → 104 ns) across three orders of magnitude of `n`; the rise reflects cache misses once the table outgrows the CPU caches, so "average O(1)" remains fair. It is 3,295× faster than a linear ISBN scan at 100,000 books.
+- The measured AVL height stays within the AVL bound (height 20 at 100,000 keys vs the bound of about 24). Per-lookup time is dominated by the fixed Unicode-folding cost (~0.8–1.7 µs) rather than the traversal, which grows 101 ns → 671 ns over the measured sizes.
+- Trie prefix time grows with the number of matches under the prefix ("the" matches many more titles at 100k): 33 µs → 494 µs. The prefix workload samples 3–16 character prefixes of random titles with the same distribution at every size; the jumpiness at small `n` comes from varying match counts and cache effects, not a changing workload.
+- Single-token search takes 50.23 µs at 100k: 422× faster than SQL `LIKE` and about 29× faster than ranked SQLite FTS5 on the sampled workload.
+- Insert costs reflect building each structure from scratch: hash is cheapest (~0.28 µs/book at 100k); AVL pays for node allocation, key/title cloning and rebalancing (~16 µs/book, of which folding is only ~0.9 µs); the trie pays for prefix structure; and the inverted index for tokenizing and postings.
 
 ### 24.6 Demo dataset
 
@@ -788,19 +792,19 @@ The seeded `librarian.sqlite3` contains 100,000 enriched books (126,506 subject 
 - **Signup verification delivery:** the six-digit code is printed to the server console, not sent by email/SMS; it is requested only at signup. Login is email + password.
 - **Single-node architecture:** SQLite plus process-local indices. CLI or external edits require a catalogue refresh; no multi-instance consistency or distributed cache.
 - **Hand-written DSA scope:** five catalogue structures plus the two-stack FIFO queue and stable merge sort are custom; the LRU cache uses the `lru` crate, the graph uses standard Rust collections, and there is no standalone linked list.
-- **Search semantics:** deterministic weighted token matching without stemming, fuzzy matching or IDF. The FTS5 baseline measures raw token match with `LIMIT 20`, not FTS5 ranking features.
+- **Search semantics:** deterministic weighted token matching without stemming, fuzzy matching or IDF. The FTS5 baseline measures BM25-ranked search (`MATCH ... ORDER BY rank LIMIT 20`) so both sides return ranked, limit-capped results; the SQL `LIKE` baseline is an unranked naive scan.
 - **Cover images:** thumbnails depend on Open Library; failures fall back to a monogram.
 - **Frontend verification:** the production build and TypeScript check pass and screenshots were captured with Playwright, but there is no automated E2E suite in CI.
 - **Analytics** use SQL aggregates; the DSA showcase is exposed through `/api/stats`, search, range, recommendations and benchmarks.
 - **Pagination** uses offset/limit rather than keyset cursors.
 - **No payment processing:** staff mark fines paid or waived.
-- **Benchmark scope:** one machine, 5 runs, 200 sampled baseline queries, SQLite baselines in memory; absolute timings vary by hardware.
+- **Benchmark scope:** one machine, 5 runs, 200 sampled baseline queries, SQLite baselines in memory; absolute timings vary by hardware and background load across sessions (e.g. hash lookup medians ranged 75–104 ns across reruns at n=100,000).
 
 ---
 
 ## 25. Conclusion and Future Scope
 
-The project delivers a working library management system in which each data structure serves a concrete operation: ISBN lookup uses the hash table, ordered browsing and ranges use the AVL tree, autocomplete uses the trie, full-text search uses the inverted index, and recommendations use the decayed co-borrow graph. On 100,000 books the five-run medians confirm the expected asymptotics, with 3,355× over a linear ISBN scan, 396× over SQL `LIKE` and 2.7× over SQLite FTS5. The 78 automated tests cover the structures, circulation policy (including reserved hold pickup), authentication, rate limiting and HTTP behaviour; the frontend production build passes.
+The project delivers a working library management system in which each data structure serves a concrete operation: ISBN lookup uses the hash table, ordered browsing and ranges use the AVL tree, autocomplete uses the trie, full-text search uses the inverted index, and recommendations use the decayed co-borrow graph. On 100,000 books the five-run medians confirm the expected asymptotics, with 3,295× over a linear ISBN scan, 422× over SQL `LIKE` and 29× over ranked SQLite FTS5. The 78 automated tests cover the structures, circulation policy (including reserved hold pickup), authentication, rate limiting and HTTP behaviour; the frontend production build passes.
 
 Future work:
 
