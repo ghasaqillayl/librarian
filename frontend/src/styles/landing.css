@@ -136,6 +136,41 @@
   border-color: rgba(255, 255, 255, 0.55);
 }
 
+/* Deployment notice */
+
+.landing-notice {
+  background: var(--warn-bg);
+  border-bottom: 1px solid var(--warn-line);
+  color: var(--warn-fg);
+  font-size: 0.86rem;
+  line-height: 1.55;
+}
+
+.landing-notice-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.landing-notice code {
+  font-family: var(--font-mono);
+  font-size: 0.82em;
+  background: rgba(122, 74, 0, 0.09);
+  border: 1px solid var(--warn-line);
+  border-radius: var(--radius-sm);
+  padding: 1px 5px;
+  white-space: nowrap;
+}
+
+.landing-notice a {
+  color: var(--warn-fg);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
 /* Hero */
 
 .landing-hero {

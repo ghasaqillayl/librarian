@@ -2,6 +2,8 @@ import { Link } from 'react-router-dom';
 import { ButtonLink } from '../components/ui/Button';
 import { useAuth } from '../context/AuthContext';
 
+const GITHUB_URL = 'https://github.com/ghasaqillayl/librarian';
+
 const STRUCTURES = [
   {
     name: 'Flat open-addressed hash table',
@@ -152,6 +154,9 @@ export default function LandingPage() {
             <a href="#structures">Structures</a>
             <a href="#benchmarks">Benchmarks</a>
             <a href="#verification">Verification</a>
+            <a href={GITHUB_URL} target="_blank" rel="noreferrer">
+              GitHub ↗
+            </a>
           </nav>
           <div className="landing-header-actions">
             {user ? (
@@ -171,6 +176,21 @@ export default function LandingPage() {
           </div>
         </div>
       </header>
+
+      <div className="landing-notice" role="note">
+        <div className="landing-container landing-notice-inner">
+          <strong>Backend not deployed.</strong>
+          <span>
+            This site is the static front end only; the Rust API is not hosted publicly. To test the
+            application, run it locally: <code>cargo run</code> for the API and{' '}
+            <code>npm run dev</code> in <code>frontend/</code>. Setup steps are in the{' '}
+            <a href={GITHUB_URL} target="_blank" rel="noreferrer">
+              GitHub repository
+            </a>
+            .
+          </span>
+        </div>
+      </div>
 
       <main>
         <section className="landing-hero" aria-labelledby="landing-title">
@@ -486,6 +506,9 @@ export default function LandingPage() {
         <div className="landing-footer-inner">
           <span>Librarian — internship project report · Muhammad Sadique · 31 December 2026</span>
           <div className="landing-footer-links">
+            <a href={GITHUB_URL} target="_blank" rel="noreferrer">
+              GitHub repository ↗
+            </a>
             <Link to="/catalogue">Catalogue</Link>
             <a href="/benchmarks/benchmark_report.html" target="_blank" rel="noreferrer">
               Benchmark report
