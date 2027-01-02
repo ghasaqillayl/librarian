@@ -206,6 +206,7 @@ function ReportDownload() {
 export default function LandingPage() {
   const { user } = useAuth();
   const [noticeDismissed, setNoticeDismissed] = useState(() => {
+    if (typeof window === 'undefined') return false;
     try {
       return window.localStorage.getItem(NOTICE_STORAGE_KEY) === '1';
     } catch {
