@@ -171,6 +171,30 @@
   text-decoration: underline;
 }
 
+.landing-notice-close {
+  flex-shrink: 0;
+  margin-left: auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--warn-fg);
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.landing-notice-close:hover {
+  background: rgba(122, 74, 0, 0.12);
+  border-color: var(--warn-line);
+}
+
 /* Hero */
 
 .landing-hero {
@@ -412,6 +436,14 @@
   font-family: var(--font-mono);
   font-size: 0.71rem;
   color: var(--faint);
+}
+
+.landing-ergonomics-grid {
+  margin-top: 16px;
+}
+
+.landing-ergonomics-grid .landing-card-meta {
+  overflow-wrap: anywhere;
 }
 
 /* Structures table */

@@ -1,8 +1,10 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ButtonLink } from '../components/ui/Button';
 import { useAuth } from '../context/AuthContext';
 
 const GITHUB_URL = 'https://github.com/ghasaqillayl/librarian';
+const NOTICE_STORAGE_KEY = 'librarian.landing.notice.dismissed';
 
 const STRUCTURES = [
   {
@@ -40,6 +42,72 @@ const STRUCTURES = [
     operation: 'BFS ordering, ranking, recommendation cache',
     why: 'Two-stack queue (amortised O(1)), stable merge sort, 512-entry version-keyed LRU cache.',
     measured: '78 tests passing',
+  },
+];
+
+const STACK = [
+  {
+    layer: 'Backend',
+    tooling: 'Rust 1.98 (edition 2024) · Axum 0.8 · Tokio',
+    role: 'HTTP API, shared in-memory catalogue state, CORS and request tracing',
+    note: 'cargo run · src/server/',
+  },
+  {
+    layer: 'Storage',
+    tooling: 'SQLite via SQLx 0.9 · 6 migrations',
+    role: 'Source of truth for books, copies, loans, holds, fines, users and sessions',
+    note: 'single file · migrations/',
+  },
+  {
+    layer: 'Data structures',
+    tooling: 'Hand-written in src/structs/',
+    role: 'Trie, flat hash table, AVL tree, inverted index, co-borrow graph, FIFO queue and merge sort',
+    note: 'no deps · lru crate for cache only',
+  },
+  {
+    layer: 'Frontend',
+    tooling: 'React 19 · TypeScript 5.8 · React Router 7 · Vite 6',
+    role: 'Landing page, catalogue, circulation desk, analytics, admin and My Library SPA',
+    note: 'hand-written CSS · tokens.css',
+  },
+  {
+    layer: 'Auth & safety',
+    tooling: 'Argon2id · zxcvbn · tower-governor · hashed HttpOnly sessions',
+    role: 'Password hashing and strength checks, signup verification, RBAC guards and rate limiting',
+    note: 'src/domain/auth/',
+  },
+  {
+    layer: 'Tooling',
+    tooling: 'clap 4 CLI · custom bench binary · Open Library enrichment',
+    role: 'Seeding, metadata backfill, admin creation, demo circulation and reproducible benchmarks',
+    note: 'cargo run -- help',
+  },
+];
+
+const ERGONOMICS = [
+  {
+    title: 'Two commands to a running app',
+    body: 'cargo run starts the API on 127.0.0.1:3000 and npm run dev starts the SPA on :5173. SQLite is created and migrated on first connect, and the bundled 100,000-row CSV means no dataset download is needed.',
+    meta: 'cargo run · cd frontend && npm run dev',
+    accent: 'accent-account',
+  },
+  {
+    title: 'One CLI for data and admin',
+    body: 'Every setup step is a clap subcommand: seed books from CSV, enrich metadata, create an admin, seed deterministic demo circulation with --seed 42, or run the benchmark. cargo run -- help lists them all.',
+    meta: 'seed · enrich · circulation seed · admin create',
+    accent: 'accent-catalogue',
+  },
+  {
+    title: 'Typed API with explicit access rules',
+    body: 'Axum handlers share typed JSON DTOs and consistent error responses; extractors enforce admin and staff routes; auth endpoints are rate limited and an hourly task clears expired sessions, codes and holds.',
+    meta: 'src/server/ · src/domain/',
+    accent: 'accent-desk',
+  },
+  {
+    title: 'Interface shaped around the task',
+    body: 'Public catalogue for discovery, My Library for patrons, circulation, copies and analytics for staff, approvals and cache refresh for admins. Navigation adapts to the role; controls are labelled and layouts are responsive.',
+    meta: 'role-aware routes · CSS custom properties',
+    accent: 'accent-insights',
   },
 ];
 
@@ -137,6 +205,22 @@ function ReportDownload() {
 
 export default function LandingPage() {
   const { user } = useAuth();
+  const [noticeDismissed, setNoticeDismissed] = useState(() => {
+    try {
+      return window.localStorage.getItem(NOTICE_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  function dismissNotice() {
+    setNoticeDismissed(true);
+    try {
+      window.localStorage.setItem(NOTICE_STORAGE_KEY, '1');
+    } catch {
+      // Storage may be unavailable (private mode); dismissal still applies to this visit.
+    }
+  }
 
   return (
     <div className="landing">
@@ -151,6 +235,7 @@ export default function LandingPage() {
           </Link>
           <nav className="landing-nav" aria-label="Landing sections">
             <a href="#overview">Overview</a>
+            <a href="#stack">Stack</a>
             <a href="#structures">Structures</a>
             <a href="#benchmarks">Benchmarks</a>
             <a href="#verification">Verification</a>
@@ -177,20 +262,31 @@ export default function LandingPage() {
         </div>
       </header>
 
-      <div className="landing-notice" role="note">
-        <div className="landing-container landing-notice-inner">
-          <strong>Backend not deployed.</strong>
-          <span>
-            This site is the static front end only; the Rust API is not hosted publicly. To test the
-            application, run it locally: <code>cargo run</code> for the API and{' '}
-            <code>npm run dev</code> in <code>frontend/</code>. Setup steps are in the{' '}
-            <a href={GITHUB_URL} target="_blank" rel="noreferrer">
-              GitHub repository
-            </a>
-            .
-          </span>
+      {!noticeDismissed && (
+        <div className="landing-notice" role="note">
+          <div className="landing-container landing-notice-inner">
+            <strong>Backend not deployed.</strong>
+            <span>
+              This site is the static front end only; the Rust API is not hosted publicly. To test the
+              application, run it locally: <code>cargo run</code> for the API and{' '}
+              <code>npm run dev</code> in <code>frontend/</code>. Setup steps are in the{' '}
+              <a href={GITHUB_URL} target="_blank" rel="noreferrer">
+                GitHub repository
+              </a>
+              .
+            </span>
+            <button
+              type="button"
+              className="landing-notice-close"
+              aria-label="Dismiss notice"
+              title="Dismiss notice"
+              onClick={dismissNotice}
+            >
+              ×
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       <main>
         <section className="landing-hero" aria-labelledby="landing-title">
@@ -300,6 +396,53 @@ export default function LandingPage() {
                 </p>
                 <span className="landing-card-meta">SQL aggregates · cache refresh · DSA stats</span>
               </article>
+            </div>
+          </div>
+        </section>
+
+        <section className="landing-section" id="stack" aria-labelledby="stack-title">
+          <div className="landing-container">
+            <div className="landing-section-head">
+              <p className="eyebrow accent-account">Stack &amp; ergonomics</p>
+              <h2 id="stack-title">Stack used and ergonomics</h2>
+              <p>
+                A single Rust crate serves the HTTP API and owns the in-memory structures; SQLite holds the
+                data and a React SPA consumes the JSON API. The toolchain and conventions are chosen so the
+                project runs locally with no external services.
+              </p>
+            </div>
+
+            <div className="landing-table-wrap">
+              <table className="landing-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Layer</th>
+                    <th scope="col">Tooling</th>
+                    <th scope="col">Role</th>
+                    <th scope="col">Where</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {STACK.map((item) => (
+                    <tr key={item.layer}>
+                      <td>{item.layer}</td>
+                      <td>{item.tooling}</td>
+                      <td>{item.role}</td>
+                      <td>{item.note}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="landing-feature-grid landing-ergonomics-grid">
+              {ERGONOMICS.map((item) => (
+                <article key={item.title} className={`landing-card ${item.accent}`}>
+                  <h3>{item.title}</h3>
+                  <p>{item.body}</p>
+                  <span className="landing-card-meta">{item.meta}</span>
+                </article>
+              ))}
             </div>
           </div>
         </section>
